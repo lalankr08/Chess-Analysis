@@ -1,81 +1,64 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Chessboard } from 'react-chessboard'
-import type { Arrow, SquareRenderer } from 'react-chessboard'
-import type { MoveReview, PlayerSummary, ReviewResult } from '../types'
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+import { Chess } from 'chess.js'
+import { API_BASE } from '../config'
+import {
+  getLiveEnginePref,
+  getMutePref,
+  setLastSession,
+  setLiveEnginePref,
+  setMutePref,
+} from '../lib/cache'
 import { LABEL_ORDER, LABELS } from '../lib/labels'
+import { playMoveSound } from '../lib/sound'
+import { buildInitialTree, treeReducer, type TreeState } from '../lib/tree'
+import type { LiveInfo, MoveReview, ReviewResult } from '../types'
+import { Board } from './Board'
+import { CoachLine, type RetryState } from './CoachLine'
+import { EngineLines } from './EngineLines'
 import { EvalBar } from './EvalBar'
 import { EvalGraph } from './EvalGraph'
 import { LabelBadge } from './LabelBadge'
+import { MoveList } from './MoveList'
+import { Toast } from './Toast'
 
 interface Props {
   data: ReviewResult
+  savedTree?: TreeState | null
   onBack: () => void
   theme: 'dark' | 'light'
   onToggleTheme: () => void
 }
 
-const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+const GOOD_RETRY = new Set(['best', 'excellent', 'great', 'brilliant'])
 
-function moveComment(m: MoveReview | null): string {
-  if (!m) return 'Starting position'
-  const meta = LABELS[m.cls]
-  const base = `${m.san} is ${meta.label.toLowerCase()}`
-  if (m.best_san && m.best_san !== m.san && m.cls !== 'book') {
-    return `${base}. Best was ${m.best_san}`
-  }
-  return base
-}
-
-function PlayerCard({
-  side,
-  player,
-}: {
-  side: 'White' | 'Black'
-  player: PlayerSummary
-}) {
-  return (
-    <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2.5 h-2.5 rounded-xs shrink-0 border border-[var(--border)] ${
-              side === 'White' ? 'bg-[#f0f1f4]' : 'bg-[#22252b]'
-            }`}
-          />
-          <span className="text-sm font-semibold truncate">{player.name}</span>
-        </div>
-        {player.elo != null && (
-          <span className="text-xs text-[var(--muted)] tabular-nums shrink-0">{player.elo}</span>
-        )}
-      </div>
-      <div className="flex items-center justify-between text-xs text-[var(--muted)] tabular-nums">
-        <span>
-          Accuracy{' '}
-          <strong className="text-[var(--text)] font-semibold">
-            {player.accuracy != null ? `${player.accuracy.toFixed(1)}%` : '-'}
-          </strong>
-        </span>
-        <span>
-          Est.{' '}
-          <strong className="text-[var(--text)] font-semibold">
-            {player.est_rating ?? '-'}
-          </strong>
-        </span>
-      </div>
-    </div>
+export function Review({ data, savedTree, onBack, theme, onToggleTheme }: Props) {
+  const [tree, dispatch] = useReducer(
+    treeReducer,
+    undefined,
+    () => savedTree && savedTree.nodes[savedTree.rootId] ? savedTree : buildInitialTree(data)
   )
-}
-
-export function Review({ data, onBack, theme, onToggleTheme }: Props) {
-  const [ply, setPly] = useState(0)
   const [orientation, setOrientation] = useState<'white' | 'black'>('white')
   const [onlyMistakes, setOnlyMistakes] = useState(false)
-  const activeMoveRef = useRef<HTMLButtonElement | null>(null)
+  const [liveOn, setLiveOn] = useState(() => getLiveEnginePref())
+  const [liveInfo, setLiveInfo] = useState<LiveInfo | null>(null)
+  const [muted, setMuted] = useState(() => getMutePref())
+  const [retry, setRetry] = useState<RetryState | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
 
-  const maxPly = data.moves.length
-  const currentMove = ply > 0 ? data.moves[ply - 1] : null
-  const fen = currentMove ? currentMove.fen : START_FEN
-  const currentEval = currentMove ? currentMove.eval : data.start_eval
+  useEffect(() => {
+    setLastSession({ result: data, tree })
+  }, [data, tree])
+
+  const curNode = tree.nodes[tree.curId] ?? tree.nodes[tree.rootId]
+  const curPly = curNode.isMain ? (curNode.data?.ply ?? 0) : (tree.nodes[tree.lastMainId]?.data?.ply ?? 0)
+
+  const currentEval = useMemo(() => {
+    if (liveOn && liveInfo && liveInfo.fen === curNode.fen && liveInfo.lines[0]?.eval) {
+      return liveInfo.lines[0].eval
+    }
+    if (curNode.data?.eval) return curNode.data.eval
+    return data.start_eval
+  }, [liveOn, liveInfo, curNode, data.start_eval])
 
   const mistakePlies = useMemo(
     () => data.moves.filter((m) => LABELS[m.cls].isMistake).map((m) => m.ply),
@@ -83,22 +66,24 @@ export function Review({ data, onBack, theme, onToggleTheme }: Props) {
   )
 
   const goPrev = useCallback(() => {
-    if (onlyMistakes) {
-      const prev = [...mistakePlies].reverse().find((p) => p < ply)
-      setPly(prev ?? 0)
+    setRetry(null)
+    if (onlyMistakes && curNode.isMain) {
+      const prev = [...mistakePlies].reverse().find((p) => p < curPly)
+      dispatch({ type: 'JUMP_PLY', ply: prev ?? 0 })
     } else {
-      setPly((p) => Math.max(0, p - 1))
+      dispatch({ type: 'PREV' })
     }
-  }, [onlyMistakes, mistakePlies, ply])
+  }, [onlyMistakes, curNode.isMain, mistakePlies, curPly])
 
   const goNext = useCallback(() => {
-    if (onlyMistakes) {
-      const next = mistakePlies.find((p) => p > ply)
-      if (next !== undefined) setPly(next)
+    setRetry(null)
+    if (onlyMistakes && curNode.isMain) {
+      const next = mistakePlies.find((p) => p > curPly)
+      if (next !== undefined) dispatch({ type: 'JUMP_PLY', ply: next })
     } else {
-      setPly((p) => Math.min(maxPly, p + 1))
+      dispatch({ type: 'NEXT' })
     }
-  }, [onlyMistakes, mistakePlies, ply, maxPly])
+  }, [onlyMistakes, curNode.isMain, mistakePlies, curPly])
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -111,79 +96,170 @@ export function Review({ data, onBack, theme, onToggleTheme }: Props) {
       } else if (e.key === 'ArrowRight') {
         e.preventDefault()
         goNext()
-      } else if (e.key === 'Home') {
+      } else if (e.key === 'ArrowUp' || e.key === 'Home') {
         e.preventDefault()
-        setPly(0)
-      } else if (e.key === 'End') {
+        setRetry(null)
+        dispatch({ type: 'START' })
+      } else if (e.key === 'ArrowDown' || e.key === 'End') {
         e.preventDefault()
-        setPly(maxPly)
+        setRetry(null)
+        dispatch({ type: 'END' })
       } else if (e.key === 'f' || e.key === 'F') {
         setOrientation((o) => (o === 'white' ? 'black' : 'white'))
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [goPrev, goNext, maxPly])
+  }, [goPrev, goNext])
 
-  useEffect(() => {
-    activeMoveRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [ply])
+  const handlePlayMove = useCallback(
+    async (from: string, to: string, promotion?: string) => {
+      const c = new Chess()
+      try {
+        c.load(curNode.fen)
+      } catch {
+        return
+      }
+      const fenBefore = curNode.fen
+      const moverElo = c.turn() === 'w' ? (data.white.elo ?? 1500) : (data.black.elo ?? 1500)
+      let move
+      try {
+        move = c.move({ from, to, promotion: promotion as 'q' | 'r' | 'b' | 'n' | undefined })
+      } catch {
+        return
+      }
+      if (!move) return
 
-  const arrows: Arrow[] = useMemo(() => {
-    if (!currentMove?.best_uci || currentMove.best_uci === currentMove.uci) return []
-    if (currentMove.cls === 'book') return []
-    return [
-      {
-        startSquare: currentMove.best_uci.slice(0, 2),
-        endSquare: currentMove.best_uci.slice(2, 4),
-        color: 'rgba(152, 188, 75, 0.88)',
-      },
-    ]
-  }, [currentMove])
+      const uci = move.from + move.to + (move.promotion ?? '')
+      const isCapture = Boolean(move.captured)
+      playMoveSound(isCapture, muted)
 
-  const squareStyles = useMemo(() => {
-    if (!currentMove) return {}
-    const from = currentMove.uci.slice(0, 2)
-    const to = currentMove.uci.slice(2, 4)
-    const color = LABELS[currentMove.cls].color
-    return {
-      [from]: { backgroundColor: 'rgba(255, 255, 0, 0.14)' },
-      [to]: { backgroundColor: `${color}33` },
-    }
-  }, [currentMove])
+      const existingId = curNode.children.find((cid) => tree.nodes[cid]?.uci === uci)
+      if (existingId) {
+        dispatch({ type: 'SELECT', id: existingId })
+        const existingData = tree.nodes[existingId]?.data
+        if (retry && existingData) {
+          setRetry(
+            GOOD_RETRY.has(existingData.cls)
+              ? { ...retry, status: 'correct' }
+              : { ...retry, status: 'wrong', lastCls: existingData.cls }
+          )
+        }
+        return
+      }
 
-  const destSquare = currentMove ? currentMove.uci.slice(2, 4) : null
+      const newId = `v${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      dispatch({ type: 'PLAY_MOVE', id: newId, fen: c.fen(), san: move.san, uci })
 
-  const squareRenderer: SquareRenderer = useCallback(
-    ({ square, children }) => (
-      <div className="relative w-full h-full">
-        {children}
-        {destSquare === square && currentMove && (
-          <div className="absolute top-0.5 right-0.5 z-20 pointer-events-none">
-            <LabelBadge cls={currentMove.cls} size="md" />
-          </div>
-        )}
-      </div>
-    ),
-    [destSquare, currentMove]
+      try {
+        const res = await fetch(`${API_BASE}/move`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fen_before: fenBefore,
+            uci,
+            elo: moverElo,
+            prev_uci: curNode.uci,
+            prev_cls: curNode.data?.cls ?? null,
+            depth: data.depth ?? 18,
+          }),
+        })
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}))
+          throw new Error(err.detail || `HTTP ${res.status}`)
+        }
+        const graded = (await res.json()) as MoveReview
+        dispatch({ type: 'SET_DATA', id: newId, data: graded })
+        if (retry) {
+          setRetry(
+            GOOD_RETRY.has(graded.cls)
+              ? { ...retry, status: 'correct' }
+              : { ...retry, status: 'wrong', lastCls: graded.cls }
+          )
+        }
+      } catch (e) {
+        dispatch({ type: 'CLEAR_PENDING', id: newId })
+        setToast(e instanceof Error ? e.message : 'Failed to analyse move')
+      }
+    },
+    [curNode, data.white.elo, data.black.elo, data.depth, muted, tree.nodes, retry]
   )
 
-  const moveRows = useMemo(() => {
-    const rows: { num: number; white?: MoveReview; black?: MoveReview }[] = []
-    for (const m of data.moves) {
-      if (m.color === 'white') {
-        rows.push({ num: m.num, white: m })
-      } else {
-        const last = rows[rows.length - 1]
-        if (last && last.num === m.num && !last.black) {
-          last.black = m
-        } else {
-          rows.push({ num: m.num, black: m })
-        }
+  const playPvFrom = useCallback(
+    async (startId: string, pvSan: string[], upToIndex: number) => {
+      const startNode = tree.nodes[startId]
+      if (!startNode) return
+      setRetry(null)
+
+      const c = new Chess()
+      try {
+        c.load(startNode.fen)
+      } catch {
+        return
       }
-    }
-    return rows
-  }, [data.moves])
+
+      const startFen = startNode.fen
+      const startElo = c.turn() === 'w' ? (data.white.elo ?? 1500) : (data.black.elo ?? 1500)
+      const ucis: string[] = []
+      const steps: { id: string; fen: string; san: string; uci: string }[] = []
+
+      dispatch({ type: 'SELECT', id: startId })
+      let curCheckId: string | null = startId
+
+      for (const san of pvSan.slice(0, upToIndex + 1)) {
+        let mv
+        try {
+          mv = c.move(san)
+        } catch {
+          break
+        }
+        if (!mv) break
+        const uci = mv.from + mv.to + (mv.promotion ?? '')
+        ucis.push(uci)
+        const existingId: string | undefined = curCheckId
+          ? tree.nodes[curCheckId]?.children.find((cid) => tree.nodes[cid]?.uci === uci)
+          : undefined
+
+        const id = existingId ?? `v${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+        dispatch({ type: 'PLAY_MOVE', id, fen: c.fen(), san: mv.san, uci })
+        steps.push({ id, fen: c.fen(), san: mv.san, uci })
+        curCheckId = existingId ?? null
+      }
+
+      if (ucis.length === 0) return
+
+      try {
+        const res = await fetch(`${API_BASE}/line`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fen_before: startFen,
+            moves: ucis,
+            elo: startElo,
+            depth: data.depth ?? 18,
+          }),
+        })
+        if (!res.ok) return
+        const gradedList = (await res.json()) as MoveReview[]
+        gradedList.forEach((g, i) => {
+          if (steps[i]) {
+            dispatch({ type: 'SET_DATA', id: steps[i].id, data: g })
+          }
+        })
+      } catch {
+        steps.forEach((s) => dispatch({ type: 'CLEAR_PENDING', id: s.id }))
+      }
+    },
+    [tree.nodes, data.white.elo, data.black.elo, data.depth]
+  )
+
+  const handleStartRetry = useCallback(() => {
+    if (!curNode.parentId || !curNode.data) return
+    const targetId = curNode.id
+    const bestUci = curNode.data.best_uci
+    dispatch({ type: 'SELECT', id: curNode.parentId })
+    setRetry({ targetNodeId: targetId, bestUci, status: 'prompt' })
+  }, [curNode])
 
   const visibleCounts = useMemo(
     () =>
@@ -201,14 +277,18 @@ export function Review({ data, onBack, theme, onToggleTheme }: Props) {
             <button
               type="button"
               onClick={onBack}
-              className="px-2.5 py-1 text-xs font-medium rounded border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
+              className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
             >
               Back
             </button>
             <span className="text-sm font-medium truncate">
               {data.white.name} vs {data.black.name}
             </span>
-            <span className="text-xs text-[var(--muted)] shrink-0">{data.result}</span>
+            {data.opening && (
+              <span className="hidden md:inline text-xs text-[var(--muted)] truncate">
+                {data.opening.eco} {data.opening.name}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -217,8 +297,19 @@ export function Review({ data, onBack, theme, onToggleTheme }: Props) {
             </span>
             <button
               type="button"
+              onClick={() => {
+                const next = !muted
+                setMuted(next)
+                setMutePref(next)
+              }}
+              className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
+            >
+              {muted ? 'Muted' : 'Sound'}
+            </button>
+            <button
+              type="button"
               onClick={onToggleTheme}
-              className="px-2.5 py-1 text-xs font-medium rounded border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
+              className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
             >
               {theme === 'dark' ? 'Light' : 'Dark'}
             </button>
@@ -227,70 +318,84 @@ export function Review({ data, onBack, theme, onToggleTheme }: Props) {
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5">
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,520px)_1fr] gap-6 items-start">
-          {/* Left column: Eval bar + Board + Controls + Graph */}
+        <div className="grid grid-cols-1 min-[900px]:grid-cols-[minmax(0,556px)_1fr] gap-6 items-start">
+          {/* Left column: Eval bar + Board + Controls */}
           <div className="space-y-3">
             <div className="flex gap-2.5 items-stretch">
-              <EvalBar evalScore={currentEval} orientation={orientation} />
-              <div className="flex-1 aspect-square max-w-[480px] rounded overflow-hidden border border-[var(--border)]">
-                <Chessboard
-                  options={{
-                    position: fen,
-                    boardOrientation: orientation,
-                    allowDragging: false,
-                    arrows,
-                    squareStyles,
-                    squareRenderer,
-                    animationDurationInMs: 120,
-                    darkSquareStyle: { backgroundColor: '#769656' },
-                    lightSquareStyle: { backgroundColor: '#eeeed2' },
-                  }}
-                />
+              <div className="py-8 flex">
+                <EvalBar evalScore={currentEval} orientation={orientation} />
               </div>
+              <Board
+                node={curNode}
+                orientation={orientation}
+                white={data.white}
+                black={data.black}
+                showBestArrow={!retry}
+                hintArrowUci={retry?.showHint ? retry.bestUci : null}
+                onPlayMove={handlePlayMove}
+              />
             </div>
 
-            {/* Navigation & toggles */}
-            <div className="flex flex-wrap items-center justify-between gap-2 max-w-[520px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 max-w-[556px]">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setPly(0)}
-                  disabled={ply === 0}
-                  title="Start (Home)"
-                  className="px-2.5 py-1.5 text-xs font-mono rounded border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                  onClick={() => {
+                    setRetry(null)
+                    dispatch({ type: 'START' })
+                  }}
+                  disabled={!curNode.parentId}
+                  title="Start (Up Arrow)"
+                  className="px-2.5 py-1.5 text-xs font-mono rounded-[6px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
                 >
                   |&lt;
                 </button>
                 <button
                   type="button"
                   onClick={goPrev}
-                  disabled={ply === 0}
+                  disabled={!curNode.parentId}
                   title="Previous (Left Arrow)"
-                  className="px-3 py-1.5 text-xs font-mono rounded border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                  className="px-3 py-1.5 text-xs font-mono rounded-[6px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
                 >
                   &lt;
                 </button>
                 <button
                   type="button"
                   onClick={goNext}
-                  disabled={ply >= maxPly}
+                  disabled={curNode.children.length === 0}
                   title="Next (Right Arrow)"
-                  className="px-3 py-1.5 text-xs font-mono rounded border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                  className="px-3 py-1.5 text-xs font-mono rounded-[6px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
                 >
                   &gt;
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPly(maxPly)}
-                  disabled={ply >= maxPly}
-                  title="End (End)"
-                  className="px-2.5 py-1.5 text-xs font-mono rounded border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                  onClick={() => {
+                    setRetry(null)
+                    dispatch({ type: 'END' })
+                  }}
+                  disabled={curNode.children.length === 0}
+                  title="End (Down Arrow)"
+                  className="px-2.5 py-1.5 text-xs font-mono rounded-[6px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
                 >
                   &gt;|
                 </button>
+
+                {!curNode.isMain && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRetry(null)
+                      dispatch({ type: 'BACK_TO_GAME' })
+                    }}
+                    className="ml-1 px-2.5 py-1.5 text-xs font-medium rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-90"
+                  >
+                    Back to game
+                  </button>
+                )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <label className="flex items-center gap-1.5 text-xs text-[var(--muted)] cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -298,106 +403,83 @@ export function Review({ data, onBack, theme, onToggleTheme }: Props) {
                     onChange={(e) => setOnlyMistakes(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  Only mistakes ({mistakePlies.length})
+                  Mistakes ({mistakePlies.length})
                 </label>
                 <button
                   type="button"
                   onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
                   title="Flip board (F)"
-                  className="px-2.5 py-1.5 text-xs rounded border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                  className="px-2.5 py-1.5 text-xs rounded-[6px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
                 >
                   Flip
                 </button>
               </div>
             </div>
-
-            <div className="max-w-[520px]">
-              <EvalGraph graph={data.graph} ply={ply} onSelectPly={setPly} />
-            </div>
           </div>
 
-          {/* Right column: Players, Comment, Opening, Moves, Counts */}
-          <div className="space-y-4 min-w-0">
-            <div className="grid grid-cols-2 gap-3">
-              <PlayerCard side="White" player={data.white} />
-              <PlayerCard side="Black" player={data.black} />
-            </div>
+          {/* Right panel: CoachLine, EngineLines, MoveList, EvalGraph, Counts */}
+          <div className="space-y-3 min-w-0">
+            <CoachLine
+              node={curNode}
+              retry={retry}
+              onStartRetry={handleStartRetry}
+              onShowHint={() => retry && setRetry({ ...retry, showHint: true })}
+              onCancelRetry={() => setRetry(null)}
+              onPlayPv={(pv, idx) => curNode.parentId && playPvFrom(curNode.parentId, pv, idx)}
+            />
 
-            {/* Current move comment & PV */}
-            <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-4 py-3 space-y-1.5">
-              <div className="flex items-center gap-2">
-                {currentMove && <LabelBadge cls={currentMove.cls} size="md" />}
-                <span className="text-sm font-medium">{moveComment(currentMove)}</span>
-              </div>
-              {currentMove && currentMove.pv.length > 0 && (
-                <div className="text-xs font-mono text-[var(--muted)] truncate" title={currentMove.pv.join(' ')}>
-                  Best line: {currentMove.pv.join(' ')}
-                </div>
-              )}
-              {data.opening && (
-                <div className="text-xs text-[var(--muted)] pt-0.5">
-                  {data.opening.eco} {data.opening.name}
-                </div>
-              )}
-            </div>
+            <EngineLines
+              fen={curNode.fen}
+              enabled={liveOn}
+              onToggle={() => {
+                const next = !liveOn
+                setLiveOn(next)
+                setLiveEnginePref(next)
+              }}
+              onLiveEval={setLiveInfo}
+              onPlayPv={(pv, idx) => playPvFrom(curNode.id, pv, idx)}
+              onError={setToast}
+            />
 
-            {/* Move list */}
-            <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-              <div className="px-3 py-2 border-b border-[var(--border)] text-xs font-medium text-[var(--muted)] flex justify-between">
-                <span>Moves</span>
-                <span className="tabular-nums">
-                  {ply}/{maxPly}
-                </span>
-              </div>
-              <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border)]/50 text-sm">
-                {moveRows.map((row) => (
-                  <div key={row.num} className="grid grid-cols-[44px_1fr_1fr] items-center">
-                    <span className="px-2.5 py-1.5 text-xs text-[var(--muted)] tabular-nums">
-                      {row.num}.
-                    </span>
-                    {[row.white, row.black].map((m, idx) =>
-                      m ? (
-                        <button
-                          key={m.ply}
-                          ref={m.ply === ply ? activeMoveRef : null}
-                          type="button"
-                          onClick={() => setPly(m.ply)}
-                          className={`px-2.5 py-1.5 text-left flex items-center gap-1.5 transition-colors ${
-                            m.ply === ply
-                              ? 'bg-[var(--accent)]/20 text-[var(--text)] font-semibold'
-                              : 'hover:bg-[var(--surface-2)]'
-                          } ${
-                            onlyMistakes && !LABELS[m.cls].isMistake ? 'opacity-45' : ''
-                          }`}
-                        >
-                          <LabelBadge cls={m.cls} size="sm" />
-                          <span className="font-mono text-xs">{m.san}</span>
-                        </button>
-                      ) : (
-                        <span key={idx} className="px-2.5 py-1.5" />
-                      )
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            <MoveList
+              nodes={tree.nodes}
+              rootId={tree.rootId}
+              curId={tree.curId}
+              onlyMistakes={onlyMistakes}
+              onSelect={(id) => {
+                setRetry(null)
+                dispatch({ type: 'SELECT', id })
+              }}
+              onDelete={(id) => {
+                setRetry(null)
+                dispatch({ type: 'DELETE_NODE', id })
+              }}
+            />
 
-            {/* Counts table */}
-            <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-              <div className="grid grid-cols-[1fr_56px_56px] px-3 py-2 border-b border-[var(--border)] text-xs font-medium text-[var(--muted)]">
+            <EvalGraph
+              graph={data.graph}
+              ply={curPly}
+              onSelectPly={(p) => {
+                setRetry(null)
+                dispatch({ type: 'JUMP_PLY', ply: p })
+              }}
+            />
+
+            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+              <div className="grid grid-cols-[1fr_52px_52px] px-3 py-1.5 border-b border-[var(--border)] text-[11px] font-medium text-[var(--muted)]">
                 <span>Move quality</span>
                 <span className="text-right">White</span>
                 <span className="text-right">Black</span>
               </div>
-              <div className="divide-y divide-[var(--border)]/50 text-xs">
+              <div className="divide-y divide-[var(--border)]/40 text-xs">
                 {visibleCounts.map((k) => (
-                  <div key={k} className="grid grid-cols-[1fr_56px_56px] items-center px-3 py-1.5">
+                  <div key={k} className="grid grid-cols-[1fr_52px_52px] items-center px-3 py-1">
                     <div className="flex items-center gap-2">
                       <LabelBadge cls={k} size="sm" />
                       <span>{LABELS[k].label}</span>
                     </div>
-                    <span className="text-right tabular-nums font-medium">{data.white.counts[k]}</span>
-                    <span className="text-right tabular-nums font-medium">{data.black.counts[k]}</span>
+                    <span className="text-right tabular-nums">{data.white.counts[k]}</span>
+                    <span className="text-right tabular-nums">{data.black.counts[k]}</span>
                   </div>
                 ))}
               </div>
@@ -405,6 +487,8 @@ export function Review({ data, onBack, theme, onToggleTheme }: Props) {
           </div>
         </div>
       </main>
+
+      <Toast message={toast} onClose={() => setToast(null)} />
     </div>
   )
 }

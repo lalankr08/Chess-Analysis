@@ -6,13 +6,16 @@ Docs: http://127.0.0.1:8000/docs
 import asyncio
 import hashlib
 import shutil
+import threading
 
+import chess
 import httpx
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from review import SF, book, review
+from engine import EngineManager
+from review import SF, book, grade, review
 
 app = FastAPI(title="Chess Review")
 app.add_middleware(
@@ -24,6 +27,8 @@ app.add_middleware(
 
 lock = asyncio.Semaphore(1)  # one engine at a time (it already uses many threads)
 cache = {}                   # (pgn hash, depth, time) -> result
+move_cache = {}              # (fen_before, uci, depth) -> graded move
+engine_mgr = EngineManager()
 
 
 class Req(BaseModel):
@@ -39,6 +44,12 @@ def key(r):
 @app.on_event("startup")
 def warm():
     book()  # load openings once
+    engine_mgr.start()
+
+
+@app.on_event("shutdown")
+def shutdown():
+    engine_mgr.stop()
 
 
 @app.get("/health")
@@ -98,6 +109,181 @@ async def ws_review(ws: WebSocket):
         except Exception:
             pass
     finally:
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+
+class MoveReq(BaseModel):
+    fen_before: str
+    uci: str
+    elo: int = 1500
+    prev_uci: str | None = None
+    prev_cls: str | None = None
+    depth: int = 18
+
+
+class LineReq(BaseModel):
+    fen_before: str
+    moves: list[str]
+    elo: int = 1500
+    depth: int = 18
+
+
+@app.post("/move")
+async def eval_move(r: MoveReq):
+    try:
+        b = chess.Board(r.fen_before)
+        m = chess.Move.from_uci(r.uci)
+    except ValueError as e:
+        raise HTTPException(400, f"Invalid FEN or UCI: {e}")
+    if m not in b.legal_moves:
+        raise HTTPException(400, f"Illegal move: {r.uci}")
+
+    ck = (r.fen_before, r.uci, r.depth)
+    if ck in move_cache:
+        return move_cache[ck]
+
+    prev_m = None
+    if r.prev_uci:
+        try:
+            prev_m = chess.Move.from_uci(r.prev_uci)
+        except ValueError:
+            prev_m = None
+
+    try:
+        lines_b, lines_nb = await engine_mgr.scan_move(b, m, r.depth)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+
+    res = grade(
+        b, m, lines_b, lines_nb,
+        elo=r.elo,
+        prev=prev_m,
+        prev_cls=r.prev_cls,
+        in_book=False,
+        ply=b.ply() + 1,
+    )
+    move_cache[ck] = res
+    return res
+
+
+@app.post("/line")
+async def eval_line(r: LineReq):
+    try:
+        b = chess.Board(r.fen_before)
+    except ValueError as e:
+        raise HTTPException(400, f"Invalid FEN: {e}")
+
+    cur = b.copy()
+    move_objs: list[chess.Move] = []
+    for u in r.moves:
+        try:
+            m = chess.Move.from_uci(u)
+        except ValueError as e:
+            raise HTTPException(400, f"Invalid UCI {u}: {e}")
+        if m not in cur.legal_moves:
+            raise HTTPException(400, f"Illegal move: {u}")
+        move_objs.append(m)
+        cur.push(m)
+
+    if not move_objs:
+        return []
+
+    try:
+        scans = await engine_mgr.scan_line(b, move_objs, r.depth)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+
+    out = []
+    cur = b.copy()
+    prev_m = None
+    prev_cls = None
+    for i, m in enumerate(move_objs):
+        mv = grade(
+            cur, m, scans[i], scans[i + 1],
+            elo=r.elo,
+            prev=prev_m,
+            prev_cls=prev_cls,
+            in_book=False,
+            ply=cur.ply() + 1,
+        )
+        out.append(mv)
+        prev_m = m
+        prev_cls = mv["cls"]
+        cur.push(m)
+    return out
+
+
+@app.websocket("/ws/live")
+async def ws_live(ws: WebSocket):
+    """Stream live multi-PV analysis. Client sends {"fen": ..., "multipv": 3}."""
+    await ws.accept()
+    loop = asyncio.get_running_loop()
+    active_fen: str | None = None
+    stop_event: threading.Event | None = None
+    worker: asyncio.Task | None = None
+
+    async def stop_worker():
+        nonlocal stop_event, worker
+        if stop_event is not None:
+            stop_event.set()
+        engine_mgr.cancel_live()
+        if worker is not None:
+            try:
+                await worker
+            except Exception:
+                pass
+            worker = None
+
+    async def send_if_current(payload: dict):
+        if payload.get("fen") != active_fen:
+            return
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            pass
+
+    try:
+        while True:
+            msg = await ws.receive_json()
+            fen = msg.get("fen")
+            multipv = max(1, min(5, int(msg.get("multipv", 3))))
+            if not fen:
+                await ws.send_json({"type": "error", "msg": "Missing fen"})
+                continue
+            try:
+                chess.Board(fen)
+            except ValueError as e:
+                await ws.send_json({"type": "error", "msg": f"Invalid FEN: {e}"})
+                continue
+
+            await stop_worker()
+            active_fen = fen
+            stop_event = threading.Event()
+            ev = stop_event
+
+            def on_info(payload: dict):
+                if ev.is_set() or payload.get("fen") != active_fen:
+                    return
+                loop.call_soon_threadsafe(
+                    lambda p=payload: asyncio.create_task(send_if_current(p))
+                )
+
+            async def run_live(f=fen, mp=multipv, se=ev, cb=on_info):
+                try:
+                    await engine_mgr.stream_live(f, mp, se, cb)
+                except Exception as e:
+                    if not se.is_set() and f == active_fen:
+                        await send_if_current({"type": "error", "msg": str(e)})
+
+            worker = asyncio.create_task(run_live())
+    except WebSocketDisconnect:
+        pass
+    finally:
+        active_fen = None
+        await stop_worker()
         try:
             await ws.close()
         except Exception:

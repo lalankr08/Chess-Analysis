@@ -79,6 +79,9 @@ npm run dev
 | GET | `/health` | Checks Stockfish is found |
 | POST | `/review` | Body `{"pgn": "...", "depth": 18}` -> full review |
 | WS | `/ws/review` | Same, but streams progress (use this for a progress bar) |
+| POST | `/move` | Grade a single alternative move `{"fen_before", "uci", "elo", "prev_uci", "prev_cls", "depth"}` |
+| POST | `/line` | Grade a sequence of UCI moves from `fen_before` |
+| WS | `/ws/live` | Stream live multi-PV analysis `{"fen": "...", "multipv": 3}` |
 | GET | `/chesscom/{user}/games?limit=10` | Your recent chess.com games with PGNs |
 
 WebSocket messages:
@@ -189,3 +192,13 @@ Suggested colors (similar to chess.com):
 | blunder | #ca3431 | ?? |
 
 Run Vite on port 5173; the server already allows CORS from there.
+
+## 7. Explore Mode & Keyboard Shortcuts
+
+- **Explore variations**: Drag a piece or click source and destination squares on any position to play an alternative move. Keep playing to extend a line; moves are graded live via `POST /move` and variations appear indented in parentheses in the move list. Click `x` or right-click a variation to delete it, or click **Back to game** to return to the main line.
+- **Engine lines**: Toggle **Engine lines** on in the right panel to stream top-3 lines from `/ws/live`. Click any move in a line (or in the coach's best line) to play it as a variation.
+- **Retry mistakes**: On any inaccuracy, mistake, miss, or blunder in the main line, click **Retry** to step back and find a better move (with a **Show** hint arrow if needed).
+- **Keyboard shortcuts**:
+  - `Left` / `Right` arrow: previous / next move in the current line
+  - `Up` / `Down` arrow (or `Home` / `End`): jump to start / end of the current line
+  - `F`: flip board

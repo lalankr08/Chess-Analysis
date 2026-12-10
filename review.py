@@ -227,6 +227,86 @@ def header_elo(h, k):
         return None
 
 
+def grade(b, m, lines_b, lines_nb, elo=1500, prev=None, prev_cls=None,
+          in_book=False, ply=1):
+    """Grade a single move m on board b given multipv=2 analyses before/after."""
+    nb = b.copy()
+    nb.push(m)
+    me = b.turn
+    r = elo or 1500
+    best_cp, best_pv, _ = lines_b[0]
+    best = best_pv[0] if best_pv else None
+    second = lines_b[1][0] if len(lines_b) > 1 else None
+
+    # eval after the move, from the mover's view
+    after = -lines_nb[0][0]
+    for cp, pv, _ in lines_b:  # use the same search if the move was a top line
+        if pv and pv[0] == m:
+            after = cp
+    if m == best:
+        after = best_cp
+
+    eb, ea = ep(best_cp, r), ep(after, r)
+    loss = max(0.0, eb - ea)
+
+    # base class
+    if m == best:
+        cls = "best"
+    else:
+        cls = next(n for lim_, n in CUTS if loss <= lim_)
+
+    # book
+    o = book().get(nb) if in_book else None
+    if in_book and o:
+        cls = "book"
+
+    # forced
+    if cls != "book" and b.legal_moves.count() == 1:
+        cls = "forced"
+
+    if cls in ("best", "excellent"):
+        e2 = ep(second, r) if second is not None else None
+        # brilliant: a sound piece sacrifice, position still good after,
+        # and you weren't already totally winning without it
+        if (sac(b, m) and ea >= 0.5
+                and (e2 is None or e2 < 0.95)):
+            cls = "brilliant"
+        # great: the only good move (2nd best is much worse) and it matters
+        elif (cls == "best" and e2 is not None
+              and eb - e2 >= great_gap(r) and e2 < 0.9
+              and not recapture(b, m, prev) and not nb.is_checkmate()):
+            cls = "great"
+
+    # miss: opponent just erred (or a mate was on), and you let it slip
+    # without actually ending up worse
+    if cls in ("mistake", "blunder"):
+        chance = prev_cls in ("mistake", "blunder", "miss")
+        had_mate = lines_b[0][2] is not None and lines_b[0][2].is_mate() \
+            and lines_b[0][2].mate() > 0
+        if (chance or had_mate) and ea >= 0.4:
+            cls = "miss"
+
+    acc = move_acc(wp(best_cp), wp(after))
+
+    return {
+        "ply": ply,
+        "num": b.fullmove_number,
+        "color": "white" if me == chess.WHITE else "black",
+        "san": b.san(m),
+        "uci": m.uci(),
+        "cls": cls,
+        "best_san": b.san(best) if best else None,
+        "best_uci": best.uci() if best else None,
+        "pv": to_san(b, best_pv),
+        "eval": white_eval(nb, lines_nb[0]),   # after this move
+        "loss": round(loss, 3),                # expected points lost
+        "acc": round(acc, 1),
+        "fen_before": b.fen(),
+        "fen": nb.fen(),
+        "opening": o[1] if cls == "book" and o else None,
+    }
+
+
 def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
            engine=SF, cb=None):
     """Review a PGN string. cb(done, total) is called for progress.
@@ -275,87 +355,23 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
 
     for i, m in enumerate(moves):
         b, nb = boards[i], boards[i + 1]
-        me = b.turn
-        r = elo[me] or 1500
-        lines = an[i]
-        best_cp, best_pv, _ = lines[0]
-        best = best_pv[0] if best_pv else None
-        second = lines[1][0] if len(lines) > 1 else None
-
-        # eval after the move, from the mover's view
-        after = -an[i + 1][0][0]
-        for cp, pv, _ in lines:  # use the same search if the move was a top line
-            if pv and pv[0] == m:
-                after = cp
-        if m == best:
-            after = best_cp
-
-        eb, ea = ep(best_cp, r), ep(after, r)
-        loss = max(0.0, eb - ea)
-
-        # base class
-        if m == best:
-            cls = "best"
-        else:
-            cls = next(n for lim_, n in CUTS if loss <= lim_)
-
-        # book
-        o = bk.get(nb)
+        prev = moves[i - 1] if i > 0 else None
+        prev_cls = out[-1]["cls"] if out else None
+        mv = grade(
+            b, m, an[i], an[i + 1],
+            elo=elo[b.turn] or 1500,
+            prev=prev,
+            prev_cls=prev_cls,
+            in_book=in_book,
+            ply=i + 1,
+        )
+        o = bk.get(nb) if in_book else None
         if in_book and o:
-            cls = "book"
             opening = {"eco": o[0], "name": o[1]}
         else:
             in_book = False
-
-        # forced
-        if cls != "book" and b.legal_moves.count() == 1:
-            cls = "forced"
-
-        prev = moves[i - 1] if i > 0 else None
-        prev_cls = out[-1]["cls"] if out else None
-
-        if cls in ("best", "excellent"):
-            e2 = ep(second, r) if second is not None else None
-            # brilliant: a sound piece sacrifice, position still good after,
-            # and you weren't already totally winning without it
-            if (sac(b, m) and ea >= 0.5
-                    and (e2 is None or e2 < 0.95)):
-                cls = "brilliant"
-            # great: the only good move (2nd best is much worse) and it matters
-            elif (cls == "best" and e2 is not None
-                  and eb - e2 >= great_gap(r) and e2 < 0.9
-                  and not recapture(b, m, prev) and not nb.is_checkmate()):
-                cls = "great"
-
-        # miss: opponent just erred (or a mate was on), and you let it slip
-        # without actually ending up worse
-        if cls in ("mistake", "blunder"):
-            chance = prev_cls in ("mistake", "blunder", "miss")
-            had_mate = lines[0][2] is not None and lines[0][2].is_mate() \
-                and lines[0][2].mate() > 0
-            if (chance or had_mate) and ea >= 0.4:
-                cls = "miss"
-
-        acc = move_acc(wp(best_cp), wp(after))
-        accs.append(acc)
-
-        out.append({
-            "ply": i + 1,
-            "num": b.fullmove_number,
-            "color": "white" if me == chess.WHITE else "black",
-            "san": b.san(m),
-            "uci": m.uci(),
-            "cls": cls,
-            "best_san": b.san(best) if best else None,
-            "best_uci": best.uci() if best else None,
-            "pv": to_san(b, best_pv),
-            "eval": white_eval(nb, an[i + 1][0]),   # after this move
-            "loss": round(loss, 3),                  # expected points lost
-            "acc": round(acc, 1),
-            "fen_before": b.fen(),
-            "fen": nb.fen(),
-            "opening": opening["name"] if cls == "book" and opening else None,
-        })
+        accs.append(mv["acc"])
+        out.append(mv)
 
     def side(color, key):
         mv = [x for x in out if x["color"] == key]

@@ -81,3 +81,16 @@ export interface ChesscomGame {
 }
 
 export type DepthOption = 14 | 18 | 22
+
+export interface LiveLine {
+  eval: EvalScore
+  pv_san: string[]
+  pv_uci: string[]
+}
+
+export interface LiveInfo {
+  type: 'info'
+  fen: string
+  depth: number
+  lines: LiveLine[]
+}

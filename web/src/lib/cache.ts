@@ -1,6 +1,10 @@
 import type { ReviewResult } from '../types'
+import type { TreeState } from './tree'
 
 const PREFIX = 'chess_review_v1:'
+const LAST_GAME_KEY = 'chess_review_last_game_v1'
+const LIVE_ENGINE_KEY = 'chess_review_live_engine_v1'
+const SOUND_MUTE_KEY = 'chess_review_mute_v1'
 
 function hashKey(pgn: string, depth: number): string {
   const s = `${depth}:${pgn.trim()}`
@@ -26,5 +30,63 @@ export function setCachedReview(pgn: string, depth: number, data: ReviewResult):
     localStorage.setItem(hashKey(pgn, depth), JSON.stringify(data))
   } catch {
     // Ignore quota errors
+  }
+}
+
+export interface SavedSession {
+  result: ReviewResult
+  tree: TreeState
+}
+
+export function getLastSession(): SavedSession | null {
+  try {
+    const raw = localStorage.getItem(LAST_GAME_KEY)
+    return raw ? (JSON.parse(raw) as SavedSession) : null
+  } catch {
+    return null
+  }
+}
+
+export function setLastSession(session: SavedSession | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(LAST_GAME_KEY)
+    } else {
+      localStorage.setItem(LAST_GAME_KEY, JSON.stringify(session))
+    }
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function getLiveEnginePref(): boolean {
+  try {
+    return localStorage.getItem(LIVE_ENGINE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function setLiveEnginePref(on: boolean): void {
+  try {
+    localStorage.setItem(LIVE_ENGINE_KEY, on ? '1' : '0')
+  } catch {
+    // Ignore
+  }
+}
+
+export function getMutePref(): boolean {
+  try {
+    return localStorage.getItem(SOUND_MUTE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function setMutePref(muted: boolean): void {
+  try {
+    localStorage.setItem(SOUND_MUTE_KEY, muted ? '1' : '0')
+  } catch {
+    // Ignore
   }
 }

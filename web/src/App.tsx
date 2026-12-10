@@ -3,24 +3,35 @@ import { Analysing } from './components/Analysing'
 import { Home } from './components/Home'
 import { Review } from './components/Review'
 import operaSample from './data/opera.json'
-import { getCachedReview, setCachedReview } from './lib/cache'
+import { getCachedReview, getLastSession, setCachedReview, setLastSession } from './lib/cache'
+import type { TreeState } from './lib/tree'
 import type { DepthOption, ReviewResult } from './types'
 
 type Screen = 'home' | 'analysing' | 'review'
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('home')
+  const [initial] = useState(() => getLastSession())
+  const [screen, setScreen] = useState<Screen>(() => (initial ? 'review' : 'home'))
   const [depth, setDepth] = useState<DepthOption>(18)
   const [pendingPgn, setPendingPgn] = useState('')
-  const [result, setResult] = useState<ReviewResult | null>(null)
+  const [result, setResult] = useState<ReviewResult | null>(() => initial?.result ?? null)
+  const [savedTree, setSavedTree] = useState<TreeState | null>(() => initial?.tree ?? null)
   const [error, setError] = useState<string | null>(null)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    return localStorage.getItem('chess_review_theme') === 'light' ? 'light' : 'dark'
+    try {
+      return localStorage.getItem('chess_review_theme') === 'light' ? 'light' : 'dark'
+    } catch {
+      return 'dark'
+    }
   })
 
   useEffect(() => {
     document.documentElement.classList.toggle('light', theme === 'light')
-    localStorage.setItem('chess_review_theme', theme)
+    try {
+      localStorage.setItem('chess_review_theme', theme)
+    } catch {
+      // ignore
+    }
   }, [theme])
 
   const toggleTheme = useCallback(() => {
@@ -29,6 +40,7 @@ export default function App() {
 
   const startReview = useCallback((pgn: string, d: DepthOption) => {
     setError(null)
+    setSavedTree(null)
     const cached = getCachedReview(pgn, d)
     if (cached) {
       setResult(cached)
@@ -43,6 +55,7 @@ export default function App() {
   const handleDone = useCallback(
     (data: ReviewResult) => {
       setCachedReview(pendingPgn, depth, data)
+      setSavedTree(null)
       setResult(data)
       setScreen('review')
     },
@@ -56,8 +69,15 @@ export default function App() {
 
   const handleLoadSample = useCallback(() => {
     setError(null)
+    setSavedTree(null)
     setResult(operaSample as ReviewResult)
     setScreen('review')
+  }, [])
+
+  const handleBack = useCallback(() => {
+    setLastSession(null)
+    setSavedTree(null)
+    setScreen('home')
   }, [])
 
   if (screen === 'analysing') {
@@ -76,7 +96,8 @@ export default function App() {
     return (
       <Review
         data={result}
-        onBack={() => setScreen('home')}
+        savedTree={savedTree}
+        onBack={handleBack}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
