@@ -308,8 +308,9 @@ def grade(b, m, lines_b, lines_nb, elo=1500, prev=None, prev_cls=None,
 
 
 def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
-           engine=SF, cb=None):
+           engine=SF, cb=None, move_cb=None, cancel_event=None):
     """Review a PGN string. cb(done, total) is called for progress.
+    move_cb(event) streams start_eval and each graded move as it completes.
     Returns a dict ready to send as JSON."""
     g = chess.pgn.read_game(io.StringIO(pgn))
     if g is None:
@@ -328,6 +329,13 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
     if not moves:
         raise ValueError("Game has no moves")
 
+    bk = book()
+    in_book = True
+    opening = None
+    out = []
+    wps = []    # win% from White's view, per position
+    accs = []   # accuracy per move
+
     lim = chess.engine.Limit(time=movetime) if movetime else chess.engine.Limit(depth=depth)
     eng = chess.engine.SimpleEngine.popen_uci(engine)
     try:
@@ -336,42 +344,56 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
         name = eng.id.get("name", "Stockfish")
         an = []
         for i, b in enumerate(boards):
-            an.append(scan(eng, b, lim))
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Review cancelled")
+            line = scan(eng, b, lim)
+            an.append(line)
+            c = line[0][0] if b.turn == chess.WHITE else -line[0][0]
+            wps.append(wp(c))
             if cb:
                 cb(i + 1, len(boards))
+
+            if i == 0:
+                if move_cb:
+                    move_cb({
+                        "type": "start",
+                        "engine": name,
+                        "start_eval": white_eval(boards[0], an[0][0]),
+                        "graph_point": round(wps[0], 1),
+                        "done": 1,
+                        "total": len(boards),
+                    })
+            else:
+                idx = i - 1
+                prev = moves[idx - 1] if idx > 0 else None
+                prev_cls = out[-1]["cls"] if out else None
+                mv = grade(
+                    boards[idx], moves[idx], an[idx], an[idx + 1],
+                    elo=elo[boards[idx].turn] or 1500,
+                    prev=prev,
+                    prev_cls=prev_cls,
+                    in_book=in_book,
+                    ply=idx + 1,
+                )
+                o = bk.get(boards[idx + 1]) if in_book else None
+                if in_book and o:
+                    opening = {"eco": o[0], "name": o[1]}
+                else:
+                    in_book = False
+                accs.append(mv["acc"])
+                out.append(mv)
+                if move_cb:
+                    move_cb({
+                        "type": "move",
+                        "index": idx,
+                        "move": mv,
+                        "opening": opening,
+                        "graph_point": round(wps[i], 1),
+                        "done": i + 1,
+                        "total": len(boards),
+                    })
     finally:
         eng.quit()
-
-    bk = book()
-    in_book = True
-    opening = None
-    out = []
-    wps = []    # win% from White's view, per position
-    accs = []   # accuracy per move
-
-    for b, line in zip(boards, an):
-        c = line[0][0] if b.turn == chess.WHITE else -line[0][0]
-        wps.append(wp(c))
-
-    for i, m in enumerate(moves):
-        b, nb = boards[i], boards[i + 1]
-        prev = moves[i - 1] if i > 0 else None
-        prev_cls = out[-1]["cls"] if out else None
-        mv = grade(
-            b, m, an[i], an[i + 1],
-            elo=elo[b.turn] or 1500,
-            prev=prev,
-            prev_cls=prev_cls,
-            in_book=in_book,
-            ply=i + 1,
-        )
-        o = bk.get(nb) if in_book else None
-        if in_book and o:
-            opening = {"eco": o[0], "name": o[1]}
-        else:
-            in_book = False
-        accs.append(mv["acc"])
-        out.append(mv)
 
     def side(color, key):
         mv = [x for x in out if x["color"] == key]

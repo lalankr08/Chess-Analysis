@@ -60,7 +60,7 @@ export function MoveList({
   const rows = useMemo(() => {
     const r: { num: number; white?: MoveNode; black?: MoveNode }[] = []
     for (const n of mainNodes) {
-      const ply = n.data?.ply ?? 1
+      const ply = n.data?.ply ?? (parseInt(n.id.slice(1), 10) || 1)
       const num = Math.ceil(ply / 2)
       if (ply % 2 === 1) {
         r.push({ num, white: n })
@@ -108,7 +108,8 @@ export function MoveList({
         {rows.map((row) => {
           const rowMoves = [row.white, row.black].filter((x): x is MoveNode => Boolean(x))
           const branchVars = rowMoves.flatMap((m) => {
-            const nextPly = (m.data?.ply ?? 0) + 1
+            const mPly = m.data?.ply ?? (parseInt(m.id.slice(1), 10) || 0)
+            const nextPly = mPly + 1
             return m.children
               .filter((cid) => nodes[cid] && !nodes[cid].isMain)
               .map((cid) => ({

@@ -80,7 +80,11 @@ export function CoachLine({
   if (!mv) {
     return (
       <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--muted)]">
-        {node.pending ? 'Analysing move...' : 'Starting position — play any move on the board to explore.'}
+        {node.pending
+          ? node.isMain
+            ? 'Reviewing this move...'
+            : 'Analysing move...'
+          : 'Starting position — play any move on the board to explore.'}
       </div>
     )
   }

@@ -73,10 +73,10 @@ async def do_review(r: Req):
 
 @app.websocket("/ws/review")
 async def ws_review(ws: WebSocket):
-    """Send {"pgn": ..., "depth": 18}. You get back
-    {"type": "progress", "done": n, "total": t} messages, then
-    {"type": "result", "data": {...}} or {"type": "error", "msg": ...}."""
+    """Send {"pgn": ..., "depth": 18}. Streams progress and per-move results,
+    then {"type": "result", "data": {...}} or {"type": "error", "msg": ...}."""
     await ws.accept()
+    cancel_ev = threading.Event()
     try:
         r = Req(**await ws.receive_json())
         k = key(r)
@@ -84,31 +84,43 @@ async def ws_review(ws: WebSocket):
             await ws.send_json({"type": "result", "data": cache[k]})
             return
         loop = asyncio.get_running_loop()
-        q = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue()
 
-        def cb(d, t):
-            loop.call_soon_threadsafe(q.put_nowait, (d, t))
+        def move_cb(ev: dict):
+            loop.call_soon_threadsafe(q.put_nowait, ev)
 
         async with lock:
             job = asyncio.create_task(
-                asyncio.to_thread(review, r.pgn, r.depth, r.movetime, cb=cb))
-            while not job.done():
+                asyncio.to_thread(
+                    review, r.pgn, r.depth, r.movetime,
+                    move_cb=move_cb, cancel_event=cancel_ev,
+                )
+            )
+            while not job.done() or not q.empty():
                 try:
-                    d, t = await asyncio.wait_for(q.get(), 0.5)
-                    await ws.send_json({"type": "progress", "done": d, "total": t})
+                    ev = await asyncio.wait_for(q.get(), 0.25)
+                    await ws.send_json(ev)
+                    if ev.get("type") in ("start", "move"):
+                        await ws.send_json({
+                            "type": "progress",
+                            "done": ev["done"],
+                            "total": ev["total"],
+                        })
                 except asyncio.TimeoutError:
                     pass
             res = job.result()
         cache[k] = res
         await ws.send_json({"type": "result", "data": res})
     except WebSocketDisconnect:
-        pass
+        cancel_ev.set()
     except Exception as e:
+        cancel_ev.set()
         try:
             await ws.send_json({"type": "error", "msg": str(e)})
         except Exception:
             pass
     finally:
+        cancel_ev.set()
         try:
             await ws.close()
         except Exception:

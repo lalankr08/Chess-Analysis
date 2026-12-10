@@ -24,6 +24,8 @@ import { Toast } from './Toast'
 interface Props {
   data: ReviewResult
   savedTree?: TreeState | null
+  streamProgress?: { done: number; total: number } | null
+  lastStreamedMove?: { ply: number; move: MoveReview } | null
   onBack: () => void
   theme: 'dark' | 'light'
   onToggleTheme: () => void
@@ -31,7 +33,15 @@ interface Props {
 
 const GOOD_RETRY = new Set(['best', 'excellent', 'great', 'brilliant'])
 
-export function Review({ data, savedTree, onBack, theme, onToggleTheme }: Props) {
+export function Review({
+  data,
+  savedTree,
+  streamProgress,
+  lastStreamedMove,
+  onBack,
+  theme,
+  onToggleTheme,
+}: Props) {
   const [tree, dispatch] = useReducer(
     treeReducer,
     undefined,
@@ -46,11 +56,21 @@ export function Review({ data, savedTree, onBack, theme, onToggleTheme }: Props)
   const [toast, setToast] = useState<string | null>(null)
 
   useEffect(() => {
-    setLastSession({ result: data, tree })
-  }, [data, tree])
+    if (lastStreamedMove) {
+      dispatch({ type: 'SET_MAIN_MOVE', ply: lastStreamedMove.ply, data: lastStreamedMove.move })
+    }
+  }, [lastStreamedMove])
+
+  useEffect(() => {
+    if (!streamProgress) {
+      setLastSession({ result: data, tree })
+    }
+  }, [data, tree, streamProgress])
 
   const curNode = tree.nodes[tree.curId] ?? tree.nodes[tree.rootId]
-  const curPly = curNode.isMain ? (curNode.data?.ply ?? 0) : (tree.nodes[tree.lastMainId]?.data?.ply ?? 0)
+  const curPly = curNode.isMain
+    ? (curNode.data?.ply ?? (parseInt(curNode.id.slice(1), 10) || 0))
+    : (tree.nodes[tree.lastMainId]?.data?.ply ?? (parseInt(tree.lastMainId.slice(1), 10) || 0))
 
   const currentEval = useMemo(() => {
     if (liveOn && liveInfo && liveInfo.fen === curNode.fen && liveInfo.lines[0]?.eval) {
@@ -417,8 +437,35 @@ export function Review({ data, savedTree, onBack, theme, onToggleTheme }: Props)
             </div>
           </div>
 
-          {/* Right panel: CoachLine, EngineLines, MoveList, EvalGraph, Counts */}
+          {/* Right panel: Progress (if streaming), CoachLine, EngineLines, MoveList, EvalGraph, Counts */}
           <div className="space-y-3 min-w-0">
+            {streamProgress && (
+              <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium">
+                    Analysing {streamProgress.done}/{streamProgress.total}
+                  </span>
+                  <span className="text-[var(--muted)] tabular-nums">
+                    {streamProgress.total > 0
+                      ? `${Math.round((streamProgress.done / streamProgress.total) * 100)}%`
+                      : '0%'}
+                  </span>
+                </div>
+                <div className="w-full h-1 rounded-full bg-[var(--surface-2)] overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
+                    style={{
+                      width: `${
+                        streamProgress.total > 0
+                          ? Math.round((streamProgress.done / streamProgress.total) * 100)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             <CoachLine
               node={curNode}
               retry={retry}
