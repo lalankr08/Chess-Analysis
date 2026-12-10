@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+web/node_modules/
+web/dist/
+stockfish/
+.env

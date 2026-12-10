@@ -1,0 +1,11 @@
+{
+  "name": "chess-review-root",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"uv run uvicorn server:app --reload --port 8000\" \"npm --prefix web run dev\"",
+    "build": "npm --prefix web run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
