@@ -28,7 +28,19 @@ import chess.pgn
 
 from openings import Book
 
-SF = os.getenv("STOCKFISH_PATH", "stockfish")
+def _default_sf():
+    if os.getenv("STOCKFISH_PATH"):
+        return os.getenv("STOCKFISH_PATH")
+    local = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "stockfish",
+        "stockfish",
+        "stockfish-windows-x86-64-universal.exe",
+    )
+    return local if os.path.isfile(local) else "stockfish"
+
+
+SF = _default_sf()
 MATE = 10000  # mate scores become +/- this many centipawns
 VAL = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3,
        chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 100}

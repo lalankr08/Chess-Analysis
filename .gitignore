@@ -6,3 +6,7 @@ web/node_modules/
 web/dist/
 stockfish/
 .env
+*.zip
+*.log
+.DS_Store
+Thumbs.db
