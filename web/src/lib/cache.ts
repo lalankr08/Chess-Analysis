@@ -1,10 +1,12 @@
-import type { ReviewResult } from '../types'
+import type { DepthOption, ReviewResult } from '../types'
 import type { TreeState } from './tree'
 
 const PREFIX = 'chess_review_v1:'
 const LAST_GAME_KEY = 'chess_review_last_game_v1'
 const LIVE_ENGINE_KEY = 'chess_review_live_engine_v1'
 const SOUND_MUTE_KEY = 'chess_review_mute_v1'
+const USERNAME_KEY = 'chess_review_username_v1'
+const DEPTH_KEY = 'chess_review_depth_v1'
 
 function hashKey(pgn: string, depth: number): string {
   const s = `${depth}:${pgn.trim()}`
@@ -86,6 +88,55 @@ export function getMutePref(): boolean {
 export function setMutePref(muted: boolean): void {
   try {
     localStorage.setItem(SOUND_MUTE_KEY, muted ? '1' : '0')
+  } catch {
+    // Ignore
+  }
+}
+
+export function getUsernamePref(): string {
+  try {
+    return localStorage.getItem(USERNAME_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setUsernamePref(user: string): void {
+  try {
+    const trimmed = user.trim()
+    if (trimmed) {
+      localStorage.setItem(USERNAME_KEY, trimmed)
+    } else {
+      localStorage.removeItem(USERNAME_KEY)
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function getAnyCachedReview(pgn: string): ReviewResult | null {
+  let partial: ReviewResult | null = null
+  for (const d of [18, 14, 22]) {
+    const hit = getCachedReview(pgn, d)
+    if (hit && !hit.partial) return hit
+    if (hit && !partial) partial = hit
+  }
+  return partial
+}
+
+export function getDepthPref(): DepthOption {
+  try {
+    const v = Number(localStorage.getItem(DEPTH_KEY))
+    if (v === 14 || v === 18 || v === 22) return v
+  } catch {
+    // Ignore
+  }
+  return 18
+}
+
+export function setDepthPref(d: DepthOption): void {
+  try {
+    localStorage.setItem(DEPTH_KEY, String(d))
   } catch {
     // Ignore
   }

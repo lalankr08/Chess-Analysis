@@ -11,7 +11,7 @@ import {
 import { LABEL_ORDER, LABELS } from '../lib/labels'
 import { playMoveSound } from '../lib/sound'
 import { buildInitialTree, treeReducer, type TreeState } from '../lib/tree'
-import type { LiveInfo, MoveReview, ReviewResult } from '../types'
+import type { DepthOption, LiveInfo, MoveReview, ReviewResult } from '../types'
 import { Board } from './Board'
 import { CoachLine, type RetryState } from './CoachLine'
 import { EngineLines } from './EngineLines'
@@ -24,20 +24,32 @@ import { Toast } from './Toast'
 interface Props {
   data: ReviewResult
   savedTree?: TreeState | null
+  depth: DepthOption
+  onDepthChange: (d: DepthOption) => void
   streamProgress?: { done: number; total: number } | null
   lastStreamedMove?: { ply: number; move: MoveReview } | null
+  onResumeReview?: () => void
   onBack: () => void
   theme: 'dark' | 'light'
   onToggleTheme: () => void
 }
+
+const DEPTHS: { value: DepthOption; label: string }[] = [
+  { value: 14, label: '14' },
+  { value: 18, label: '18' },
+  { value: 22, label: '22' },
+]
 
 const GOOD_RETRY = new Set(['best', 'excellent', 'great', 'brilliant'])
 
 export function Review({
   data,
   savedTree,
+  depth,
+  onDepthChange,
   streamProgress,
   lastStreamedMove,
+  onResumeReview,
   onBack,
   theme,
   onToggleTheme,
@@ -60,6 +72,12 @@ export function Review({
       dispatch({ type: 'SET_MAIN_MOVE', ply: lastStreamedMove.ply, data: lastStreamedMove.move })
     }
   }, [lastStreamedMove])
+
+  useEffect(() => {
+    if (!streamProgress && data.moves.length > 0) {
+      dispatch({ type: 'SYNC_MAIN_MOVES', moves: data.moves })
+    }
+  }, [streamProgress, data.moves])
 
   useEffect(() => {
     if (!streamProgress) {
@@ -181,7 +199,7 @@ export function Review({
             elo: moverElo,
             prev_uci: curNode.uci,
             prev_cls: curNode.data?.cls ?? null,
-            depth: data.depth ?? 18,
+            depth,
           }),
         })
         if (!res.ok) {
@@ -202,7 +220,7 @@ export function Review({
         setToast(e instanceof Error ? e.message : 'Failed to analyse move')
       }
     },
-    [curNode, data.white.elo, data.black.elo, data.depth, muted, tree.nodes, retry]
+    [curNode, data.white.elo, data.black.elo, depth, muted, tree.nodes, retry]
   )
 
   const playPvFrom = useCallback(
@@ -256,7 +274,7 @@ export function Review({
             fen_before: startFen,
             moves: ucis,
             elo: startElo,
-            depth: data.depth ?? 18,
+            depth,
           }),
         })
         if (!res.ok) return
@@ -270,7 +288,7 @@ export function Review({
         steps.forEach((s) => dispatch({ type: 'CLEAR_PENDING', id: s.id }))
       }
     },
-    [tree.nodes, data.white.elo, data.black.elo, data.depth]
+    [tree.nodes, data.white.elo, data.black.elo, depth]
   )
 
   const handleStartRetry = useCallback(() => {
@@ -313,8 +331,28 @@ export function Review({
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="hidden sm:inline text-xs text-[var(--muted)]">
-              {data.engine} {data.depth ? `(d${data.depth})` : ''}
+              {data.engine}
             </span>
+            <div
+              title="Depth for future move & game reviews"
+              className="flex items-center gap-0.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-0.5"
+            >
+              <span className="px-1.5 text-[11px] text-[var(--muted)]">Depth</span>
+              {DEPTHS.map((d) => (
+                <button
+                  key={d.value}
+                  type="button"
+                  onClick={() => onDepthChange(d.value)}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded-[4px] tabular-nums transition-colors ${
+                    depth === d.value
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -439,7 +477,7 @@ export function Review({
 
           {/* Right panel: Progress (if streaming), CoachLine, EngineLines, MoveList, EvalGraph, Counts */}
           <div className="space-y-3 min-w-0">
-            {streamProgress && (
+            {streamProgress ? (
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium">
@@ -464,7 +502,20 @@ export function Review({
                   />
                 </div>
               </div>
-            )}
+            ) : data.partial && onResumeReview ? (
+              <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 flex items-center justify-between text-xs">
+                <span className="text-[var(--muted)]">
+                  Partially reviewed ({data.moves.length}/{data.totalMoves ?? '?'})
+                </span>
+                <button
+                  type="button"
+                  onClick={onResumeReview}
+                  className="px-2.5 py-1 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] font-medium hover:opacity-90"
+                >
+                  Finish review
+                </button>
+              </div>
+            ) : null}
 
             <CoachLine
               node={curNode}

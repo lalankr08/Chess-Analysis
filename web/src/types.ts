@@ -57,6 +57,8 @@ export interface ReviewResult {
   black: PlayerSummary
   graph: number[]
   moves: MoveReview[]
+  partial?: boolean
+  totalMoves?: number
 }
 
 export interface HealthStatus {

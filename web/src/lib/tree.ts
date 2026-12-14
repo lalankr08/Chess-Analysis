@@ -27,6 +27,7 @@ export type TreeAction =
   | { type: 'PLAY_MOVE'; id?: string; fen: string; san: string; uci: string; data?: MoveReview | null }
   | { type: 'SET_DATA'; id: string; data: MoveReview }
   | { type: 'SET_MAIN_MOVE'; ply: number; data: MoveReview }
+  | { type: 'SYNC_MAIN_MOVES'; moves: MoveReview[] }
   | { type: 'CLEAR_PENDING'; id: string }
   | { type: 'DELETE_NODE'; id: string }
   | { type: 'PREV' }
@@ -173,6 +174,20 @@ export function treeReducer(state: TreeState, action: TreeAction): TreeState {
           [id]: { ...n, data: action.data, pending: false },
         },
       }
+    }
+
+    case 'SYNC_MAIN_MOVES': {
+      let changed = false
+      const nextNodes = { ...state.nodes }
+      for (const mv of action.moves) {
+        const id = `m${mv.ply}`
+        const n = nextNodes[id]
+        if (n && (!n.data || n.pending)) {
+          nextNodes[id] = { ...n, data: mv, pending: false }
+          changed = true
+        }
+      }
+      return changed ? { ...state, nodes: nextNodes } : state
     }
 
     case 'CLEAR_PENDING': {

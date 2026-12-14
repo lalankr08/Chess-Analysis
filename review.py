@@ -120,11 +120,26 @@ def est_rating(acc):
 
 # ---------- engine ----------
 
-def scan(eng, b, lim):
+def scan(eng, b, lim, cancel_event=None):
     """Top 2 lines for board b: list of (cp, pv, score), cp from side to move."""
     if b.is_game_over():
         cp = -MATE if b.is_checkmate() else 0
         return [(cp, [], None)]
+    if cancel_event is not None:
+        if cancel_event.is_set():
+            raise InterruptedError("Review cancelled")
+        lines = {}
+        with eng.analysis(b, lim, multipv=2) as analysis:
+            for info in analysis:
+                if cancel_event.is_set():
+                    analysis.stop()
+                    raise InterruptedError("Review cancelled")
+                if "pv" not in info or not info["pv"] or "score" not in info:
+                    continue
+                idx = info.get("multipv", 1)
+                s = info["score"].pov(b.turn)
+                lines[idx] = (s.score(mate_score=MATE), info["pv"], s)
+        return [lines[k] for k in sorted(lines.keys())]
     out = []
     for i in eng.analyse(b, lim, multipv=2):
         if "pv" not in i or not i["pv"]:
@@ -346,7 +361,7 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
         for i, b in enumerate(boards):
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Review cancelled")
-            line = scan(eng, b, lim)
+            line = scan(eng, b, lim, cancel_event=cancel_event)
             an.append(line)
             c = line[0][0] if b.turn == chess.WHITE else -line[0][0]
             wps.append(wp(c))

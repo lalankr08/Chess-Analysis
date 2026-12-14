@@ -77,6 +77,7 @@ async def ws_review(ws: WebSocket):
     then {"type": "result", "data": {...}} or {"type": "error", "msg": ...}."""
     await ws.accept()
     cancel_ev = threading.Event()
+    watcher = None
     try:
         r = Req(**await ws.receive_json())
         k = key(r)
@@ -89,6 +90,15 @@ async def ws_review(ws: WebSocket):
         def move_cb(ev: dict):
             loop.call_soon_threadsafe(q.put_nowait, ev)
 
+        async def watch_disconnect():
+            try:
+                while True:
+                    await ws.receive()
+            except Exception:
+                cancel_ev.set()
+
+        watcher = asyncio.create_task(watch_disconnect())
+
         async with lock:
             job = asyncio.create_task(
                 asyncio.to_thread(
@@ -97,8 +107,12 @@ async def ws_review(ws: WebSocket):
                 )
             )
             while not job.done() or not q.empty():
+                if cancel_ev.is_set() and job.done():
+                    break
                 try:
-                    ev = await asyncio.wait_for(q.get(), 0.25)
+                    ev = await asyncio.wait_for(q.get(), 0.2)
+                    if cancel_ev.is_set():
+                        break
                     await ws.send_json(ev)
                     if ev.get("type") in ("start", "move"):
                         await ws.send_json({
@@ -108,10 +122,13 @@ async def ws_review(ws: WebSocket):
                         })
                 except asyncio.TimeoutError:
                     pass
+            if cancel_ev.is_set():
+                await job
+                return
             res = job.result()
         cache[k] = res
         await ws.send_json({"type": "result", "data": res})
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, InterruptedError):
         cancel_ev.set()
     except Exception as e:
         cancel_ev.set()
@@ -121,6 +138,8 @@ async def ws_review(ws: WebSocket):
             pass
     finally:
         cancel_ev.set()
+        if watcher is not None:
+            watcher.cancel()
         try:
             await ws.close()
         except Exception:

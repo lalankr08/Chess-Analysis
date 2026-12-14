@@ -3,7 +3,14 @@ import { Home } from './components/Home'
 import { Review } from './components/Review'
 import { WS_BASE } from './config'
 import operaSample from './data/opera.json'
-import { getCachedReview, getLastSession, setCachedReview, setLastSession } from './lib/cache'
+import {
+  getCachedReview,
+  getDepthPref,
+  getLastSession,
+  setCachedReview,
+  setDepthPref,
+  setLastSession,
+} from './lib/cache'
 import { buildSkeletonFromPgn } from './lib/pgn'
 import type { TreeState } from './lib/tree'
 import type { DepthOption, EvalScore, MoveReview, OpeningInfo, ReviewResult } from './types'
@@ -20,7 +27,11 @@ type StreamMsg =
 export default function App() {
   const [initial] = useState(() => getLastSession())
   const [screen, setScreen] = useState<Screen>(() => (initial ? 'review' : 'home'))
-  const [depth, setDepth] = useState<DepthOption>(18)
+  const [depth, setDepthState] = useState<DepthOption>(() => getDepthPref())
+  const setDepth = useCallback((d: DepthOption) => {
+    setDepthState(d)
+    setDepthPref(d)
+  }, [])
   const [pendingPgn, setPendingPgn] = useState('')
   const [result, setResult] = useState<ReviewResult | null>(() => initial?.result ?? null)
   const [savedTree, setSavedTree] = useState<TreeState | null>(() => initial?.tree ?? null)
@@ -50,6 +61,14 @@ export default function App() {
     let cancelled = false
     let finished = false
     const ws = new WebSocket(`${WS_BASE}/ws/review`)
+
+    const closeWs = () => {
+      cancelled = true
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close()
+      }
+    }
+    window.addEventListener('beforeunload', closeWs)
 
     ws.onopen = () => {
       if (cancelled) {
@@ -88,21 +107,25 @@ export default function App() {
                 [msg.move.cls]: (prev[side].counts[msg.move.cls] ?? 0) + 1,
               },
             }
-            return {
+            const next: ReviewResult = {
               ...prev,
+              partial: true,
               opening: msg.opening ?? prev.opening,
               [side]: nextSide,
               graph: [...prev.graph, msg.graph_point],
               moves: [...prev.moves, msg.move],
             }
+            setCachedReview(streamJob.pgn, streamJob.depth, next)
+            return next
           })
         } else if (msg.type === 'progress') {
           setStreamProgress({ done: msg.done, total: msg.total })
         } else if (msg.type === 'result') {
           finished = true
           ws.close()
-          setCachedReview(streamJob.pgn, streamJob.depth, msg.data)
-          setResult(msg.data)
+          const full: ReviewResult = { ...msg.data, partial: false, totalMoves: msg.data.moves.length }
+          setCachedReview(streamJob.pgn, streamJob.depth, full)
+          setResult(full)
           setStreamProgress(null)
           setStreamJob(null)
         } else if (msg.type === 'error') {
@@ -142,10 +165,8 @@ export default function App() {
     }
 
     return () => {
-      cancelled = true
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.close()
-      }
+      window.removeEventListener('beforeunload', closeWs)
+      closeWs()
     }
   }, [streamJob])
 
@@ -153,11 +174,14 @@ export default function App() {
     setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
   }, [])
 
-  const startReview = useCallback((pgn: string, d: DepthOption) => {
+  const startReview = useCallback((pgn: string, d: DepthOption, forceFull = false) => {
     setError(null)
     setLastStreamedMove(null)
-    const cached = getCachedReview(pgn, d)
-    if (cached) {
+    setPendingPgn(pgn)
+    setDepth(d)
+
+    const cached = forceFull ? null : getCachedReview(pgn, d)
+    if (cached && !cached.partial) {
       setSavedTree(null)
       setStreamJob(null)
       setStreamProgress(null)
@@ -165,16 +189,24 @@ export default function App() {
       setScreen('review')
       return
     }
-    const { result: skeleton, tree: skeletonTree } = buildSkeletonFromPgn(pgn, d)
+    if (cached && cached.partial && cached.moves.length > 0) {
+      const { result: partialRes, tree: partialTree } = buildSkeletonFromPgn(pgn, d, cached, false)
+      setSavedTree(partialTree)
+      setStreamJob(null)
+      setStreamProgress(null)
+      setResult(partialRes)
+      setScreen('review')
+      return
+    }
+
+    const { result: skeleton, tree: skeletonTree } = buildSkeletonFromPgn(pgn, d, null, true)
     const total = Object.keys(skeletonTree.nodes).length
-    setPendingPgn(pgn)
-    setDepth(d)
     setSavedTree(skeletonTree)
     setResult(skeleton)
     setStreamProgress({ done: 0, total })
     setStreamJob({ pgn, depth: d })
     setScreen('review')
-  }, [])
+  }, [setDepth])
 
   const handleLoadSample = useCallback(() => {
     setError(null)
@@ -198,8 +230,11 @@ export default function App() {
       <Review
         data={result}
         savedTree={savedTree}
+        depth={depth}
+        onDepthChange={setDepth}
         streamProgress={streamProgress}
         lastStreamedMove={lastStreamedMove}
+        onResumeReview={pendingPgn ? () => startReview(pendingPgn, depth, true) : undefined}
         onBack={handleBack}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -213,7 +248,7 @@ export default function App() {
       onPgnChange={setPendingPgn}
       depth={depth}
       onDepthChange={setDepth}
-      onStartReview={startReview}
+      onStartReview={(p, d) => startReview(p, d, false)}
       onLoadSample={handleLoadSample}
       error={error}
       onClearError={() => setError(null)}
