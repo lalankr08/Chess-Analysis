@@ -29,6 +29,7 @@ interface Props {
   streamProgress?: { done: number; total: number } | null
   lastStreamedMove?: { ply: number; move: MoveReview } | null
   onResumeReview?: () => void
+  onStopReview?: () => void
   onBack: () => void
   theme: 'dark' | 'light'
   onToggleTheme: () => void
@@ -50,6 +51,7 @@ export function Review({
   streamProgress,
   lastStreamedMove,
   onResumeReview,
+  onStopReview,
   onBack,
   theme,
   onToggleTheme,
@@ -475,15 +477,26 @@ export function Review({
           <div className="flex flex-col gap-3 min-w-0 min-[960px]:h-full min-[960px]:min-h-0 min-[960px]:overflow-y-auto pr-0.5">
             {streamProgress ? (
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span className="font-medium">
                     Analysing {streamProgress.done}/{streamProgress.total}
                   </span>
-                  <span className="text-[var(--muted)] tabular-nums">
-                    {streamProgress.total > 0
-                      ? `${Math.round((streamProgress.done / streamProgress.total) * 100)}%`
-                      : '0%'}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[var(--muted)] tabular-nums">
+                      {streamProgress.total > 0
+                        ? `${Math.round((streamProgress.done / streamProgress.total) * 100)}%`
+                        : '0%'}
+                    </span>
+                    {onStopReview && (
+                      <button
+                        type="button"
+                        onClick={onStopReview}
+                        className="px-2 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[#ee6b55] hover:text-[#ee6b55] transition-colors"
+                      >
+                        Stop
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="w-full h-1 rounded-full bg-[var(--surface-2)] overflow-hidden">
                   <div

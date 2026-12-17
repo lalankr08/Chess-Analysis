@@ -76,12 +76,34 @@ export function Home({
   const [localErr, setLocalErr] = useState<string | null>(null)
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [healthErr, setHealthErr] = useState<string | null>(null)
+  const [backendBusy, setBackendBusy] = useState<'restart' | 'stop' | null>(null)
 
   const [username, setUsername] = useState(() => getUsernamePref())
   const [activeUser, setActiveUser] = useState(() => getUsernamePref())
   const [games, setGames] = useState<ChesscomGame[]>([])
   const [loadingGames, setLoadingGames] = useState(false)
   const [gamesErr, setGamesErr] = useState<string | null>(null)
+
+  const checkHealth = useCallback(async () => {
+    try {
+      const r = await fetch(`${API_BASE}/health`)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const data = (await r.json()) as HealthStatus
+      setHealth(data)
+      if (!data.found) {
+        setHealthErr(
+          `Stockfish executable not found (${data.engine}). Set STOCKFISH_PATH and restart the backend.`
+        )
+      } else {
+        setHealthErr(null)
+      }
+    } catch {
+      setHealth(null)
+      setHealthErr(
+        `Cannot reach backend at ${API_BASE}. Start it with: uv run uvicorn server:app --reload`
+      )
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -97,10 +119,13 @@ export function Home({
           setHealthErr(
             `Stockfish executable not found (${data.engine}). Set STOCKFISH_PATH and restart the backend.`
           )
+        } else {
+          setHealthErr(null)
         }
       })
       .catch(() => {
         if (!active) return
+        setHealth(null)
         setHealthErr(
           `Cannot reach backend at ${API_BASE}. Start it with: uv run uvicorn server:app --reload`
         )
@@ -109,6 +134,41 @@ export function Home({
       active = false
     }
   }, [])
+
+  async function handleRestartBackend() {
+    setBackendBusy('restart')
+    setLocalErr(null)
+    try {
+      const r = await fetch(`${API_BASE}/backend/restart`, { method: 'POST' })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const data = (await r.json()) as HealthStatus
+      setHealth(data)
+      setHealthErr(
+        data.found
+          ? null
+          : `Stockfish executable not found (${data.engine}). Set STOCKFISH_PATH and restart the backend.`
+      )
+    } catch {
+      setHealth(null)
+      setHealthErr(`Cannot reach backend at ${API_BASE}.`)
+    } finally {
+      setBackendBusy(null)
+    }
+  }
+
+  async function handleStopBackend() {
+    setBackendBusy('stop')
+    setLocalErr(null)
+    try {
+      await fetch(`${API_BASE}/backend/stop`, { method: 'POST' })
+    } catch {
+      // ignore if connection closes immediately
+    } finally {
+      setHealth(null)
+      setHealthErr(`Backend stopped (${API_BASE}).`)
+      setBackendBusy(null)
+    }
+  }
 
   const fetchGamesFor = useCallback(async (user: string) => {
     const trimmed = user.trim()
@@ -184,11 +244,43 @@ export function Home({
     <div className="min-h-screen flex flex-col">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="w-full px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <span className="font-semibold tracking-tight text-[var(--text)]">Chess Review</span>
-            {health?.found && (
-              <span className="text-xs text-[var(--muted)]">Stockfish ready</span>
+            {health?.found ? (
+              <span className="text-xs text-[var(--accent)]">Stockfish ready</span>
+            ) : (
+              <span className="text-xs text-[#ee6b55]">Backend offline</span>
             )}
+            <div className="flex items-center gap-1.5 ml-1">
+              {health ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRestartBackend}
+                    disabled={backendBusy !== null}
+                    className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
+                  >
+                    {backendBusy === 'restart' ? 'Restarting...' : 'Restart Backend'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStopBackend}
+                    disabled={backendBusy !== null}
+                    className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[#ee6b55] hover:text-[#ee6b55]"
+                  >
+                    {backendBusy === 'stop' ? 'Stopping...' : 'Stop Backend'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={checkHealth}
+                  className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
+                >
+                  Check Backend
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button

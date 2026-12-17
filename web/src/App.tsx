@@ -240,6 +240,11 @@ export default function App() {
     setScreen('review')
   }, [])
 
+  const handleStopReview = useCallback(() => {
+    setStreamJob(null)
+    setStreamProgress(null)
+  }, [])
+
   const handleBack = useCallback(() => {
     setStreamJob(null)
     setStreamProgress(null)
@@ -259,6 +264,7 @@ export default function App() {
         streamProgress={streamProgress}
         lastStreamedMove={lastStreamedMove}
         onResumeReview={activePgn ? () => startReview(activePgn, depth, true) : undefined}
+        onStopReview={streamProgress ? handleStopReview : undefined}
         onBack={handleBack}
         theme={theme}
         onToggleTheme={toggleTheme}
