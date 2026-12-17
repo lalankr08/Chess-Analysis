@@ -35,6 +35,9 @@ class Req(BaseModel):
     pgn: str
     depth: int = 18
     movetime: float | None = None  # seconds per position; overrides depth
+    existing_moves: list[dict] | None = None
+    existing_graph: list[float] | None = None
+    start_eval: dict | None = None
 
 
 def key(r):
@@ -104,6 +107,9 @@ async def ws_review(ws: WebSocket):
                 asyncio.to_thread(
                     review, r.pgn, r.depth, r.movetime,
                     move_cb=move_cb, cancel_event=cancel_ev,
+                    existing_moves=r.existing_moves,
+                    existing_graph=r.existing_graph,
+                    start_eval=r.start_eval,
                 )
             )
             while not job.done() or not q.empty():

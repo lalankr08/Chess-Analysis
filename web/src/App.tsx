@@ -32,10 +32,16 @@ export default function App() {
     setDepthState(d)
     setDepthPref(d)
   }, [])
-  const [pendingPgn, setPendingPgn] = useState('')
+  const [pendingPgn, setPendingPgn] = useState(() => initial?.result?.pgn ?? '')
   const [result, setResult] = useState<ReviewResult | null>(() => initial?.result ?? null)
   const [savedTree, setSavedTree] = useState<TreeState | null>(() => initial?.tree ?? null)
-  const [streamJob, setStreamJob] = useState<{ pgn: string; depth: DepthOption } | null>(null)
+  const [streamJob, setStreamJob] = useState<{
+    pgn: string
+    depth: DepthOption
+    existing_moves?: MoveReview[]
+    existing_graph?: number[]
+    start_eval?: EvalScore
+  } | null>(null)
   const [streamProgress, setStreamProgress] = useState<{ done: number; total: number } | null>(null)
   const [lastStreamedMove, setLastStreamedMove] = useState<{ ply: number; move: MoveReview } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -90,7 +96,7 @@ export default function App() {
                   ...prev,
                   engine: msg.engine,
                   start_eval: msg.start_eval,
-                  graph: [msg.graph_point],
+                  graph: prev.moves.length > 0 ? prev.graph : [msg.graph_point],
                 }
               : prev
           )
@@ -123,7 +129,12 @@ export default function App() {
         } else if (msg.type === 'result') {
           finished = true
           ws.close()
-          const full: ReviewResult = { ...msg.data, partial: false, totalMoves: msg.data.moves.length }
+          const full: ReviewResult = {
+            ...msg.data,
+            pgn: streamJob.pgn,
+            partial: false,
+            totalMoves: msg.data.moves.length,
+          }
           setCachedReview(streamJob.pgn, streamJob.depth, full)
           setResult(full)
           setStreamProgress(null)
@@ -174,27 +185,39 @@ export default function App() {
     setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
   }, [])
 
-  const startReview = useCallback((pgn: string, d: DepthOption, forceFull = false) => {
+  const startReview = useCallback((pgn: string, d: DepthOption, resume = false) => {
     setError(null)
     setLastStreamedMove(null)
     setPendingPgn(pgn)
     setDepth(d)
 
-    const cached = forceFull ? null : getCachedReview(pgn, d)
+    const cached = getCachedReview(pgn, d)
     if (cached && !cached.partial) {
       setSavedTree(null)
       setStreamJob(null)
       setStreamProgress(null)
-      setResult(cached)
+      setResult({ ...cached, pgn })
       setScreen('review')
       return
     }
     if (cached && cached.partial && cached.moves.length > 0) {
-      const { result: partialRes, tree: partialTree } = buildSkeletonFromPgn(pgn, d, cached, false)
+      const { result: partialRes, tree: partialTree } = buildSkeletonFromPgn(pgn, d, cached, resume)
+      const total = Object.keys(partialTree.nodes).length
       setSavedTree(partialTree)
-      setStreamJob(null)
-      setStreamProgress(null)
-      setResult(partialRes)
+      setResult({ ...partialRes, pgn })
+      if (resume) {
+        setStreamProgress({ done: Math.min(total, cached.moves.length + 1), total })
+        setStreamJob({
+          pgn,
+          depth: d,
+          existing_moves: cached.moves,
+          existing_graph: cached.graph,
+          start_eval: cached.start_eval,
+        })
+      } else {
+        setStreamJob(null)
+        setStreamProgress(null)
+      }
       setScreen('review')
       return
     }
@@ -202,7 +225,7 @@ export default function App() {
     const { result: skeleton, tree: skeletonTree } = buildSkeletonFromPgn(pgn, d, null, true)
     const total = Object.keys(skeletonTree.nodes).length
     setSavedTree(skeletonTree)
-    setResult(skeleton)
+    setResult({ ...skeleton, pgn })
     setStreamProgress({ done: 0, total })
     setStreamJob({ pgn, depth: d })
     setScreen('review')
@@ -226,6 +249,7 @@ export default function App() {
   }, [])
 
   if (screen === 'review' && result) {
+    const activePgn = pendingPgn || result.pgn || ''
     return (
       <Review
         data={result}
@@ -234,7 +258,7 @@ export default function App() {
         onDepthChange={setDepth}
         streamProgress={streamProgress}
         lastStreamedMove={lastStreamedMove}
-        onResumeReview={pendingPgn ? () => startReview(pendingPgn, depth, true) : undefined}
+        onResumeReview={activePgn ? () => startReview(activePgn, depth, true) : undefined}
         onBack={handleBack}
         theme={theme}
         onToggleTheme={toggleTheme}

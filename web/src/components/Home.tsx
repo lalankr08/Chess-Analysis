@@ -183,7 +183,7 @@ export function Home({
   return (
     <div className="min-h-screen flex flex-col">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="max-w-5xl mx-auto px-6 h-14 flex items-center justify-between">
+        <div className="w-full px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <span className="font-semibold tracking-tight text-[var(--text)]">Chess Review</span>
             {health?.found && (
@@ -209,7 +209,7 @@ export function Home({
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 space-y-6">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex flex-col">
         {healthErr && (
           <div className="rounded-[8px] border border-[#ca3431]/50 bg-[#ca3431]/10 px-4 py-3 text-sm text-[var(--text)]">
             <span className="font-medium text-[#ee6b55]">Engine unavailable: </span>
@@ -233,9 +233,9 @@ export function Home({
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.25fr] gap-6 flex-1">
           {/* PGN Input */}
-          <section className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4">
+          <section className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 flex flex-col">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold">Paste PGN</h2>
               <div className="flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
@@ -256,13 +256,13 @@ export function Home({
               </div>
             </div>
 
-            <form onSubmit={handleReviewPgn} className="space-y-4">
+            <form onSubmit={handleReviewPgn} className="space-y-4 flex-1 flex flex-col">
               <textarea
                 value={pgn}
                 onChange={(e) => onPgnChange(e.target.value)}
-                rows={11}
+                rows={14}
                 placeholder={'[Event "Paris"]\n[White "Morphy"]\n...\n1. e4 e5 2. Nf3 d6 ...'}
-                className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-3 text-xs font-mono text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)] resize-y"
+                className="w-full flex-1 min-h-[260px] rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-3 text-xs font-mono text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)] resize-y"
               />
               <button
                 type="submit"
@@ -310,7 +310,7 @@ export function Home({
 
             {gamesErr && <p className="text-sm text-[#ee6b55]">{gamesErr}</p>}
 
-            <div className="flex-1 overflow-y-auto max-h-[310px] divide-y divide-[var(--border)] border border-[var(--border)] rounded-[6px] bg-[var(--bg)]">
+            <div className="flex-1 overflow-y-auto min-h-[300px] max-h-[calc(100vh-270px)] divide-y divide-[var(--border)] border border-[var(--border)] rounded-[6px] bg-[var(--bg)]">
               {games.length === 0 ? (
                 <div className="p-6 text-center text-sm text-[var(--muted)]">
                   {loadingGames ? 'Loading recent games...' : 'Enter a username to load recent games.'}
