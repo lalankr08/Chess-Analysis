@@ -15,6 +15,7 @@ interface Props {
   showBestArrow: boolean
   hintArrowUci?: string | null
   onPlayMove: (from: string, to: string, promotion?: string) => void
+  evalBar?: React.ReactNode
 }
 
 function PlayerStrip({
@@ -25,23 +26,37 @@ function PlayerStrip({
   player: PlayerSummary
 }) {
   return (
-    <div className="flex items-center justify-between px-1 py-1.5 text-sm">
-      <div className="flex items-center gap-2 min-w-0">
+    <div className="flex items-center justify-between px-2.5 py-2 rounded-[8px] bg-[var(--surface)] border border-[var(--border)]/70 text-sm">
+      <div className="flex items-center gap-2.5 min-w-0">
         <span
-          className={`w-3 h-3 rounded-[3px] shrink-0 border border-[var(--border)] ${
-            side === 'white' ? 'bg-[#f0f1f4]' : 'bg-[#22201d]'
+          className={`w-6 h-6 rounded-[6px] shrink-0 border border-[var(--border)] flex items-center justify-center text-xs font-bold ${
+            side === 'white'
+              ? 'bg-[#f0f1f4] text-[#22201d]'
+              : 'bg-[#22201d] text-[#f0f1f4]'
           }`}
-        />
-        <span className="font-semibold truncate">{player.name}</span>
-        {player.elo != null && (
-          <span className="text-xs text-[var(--muted)] tabular-nums">({player.elo})</span>
-        )}
+        >
+          {side === 'white' ? '♔' : '♚'}
+        </span>
+        <div className="flex items-baseline gap-1.5 min-w-0">
+          <span className="font-semibold truncate text-[15px]">{player.name}</span>
+          {player.elo != null && (
+            <span className="text-xs text-[var(--muted)] tabular-nums shrink-0">
+              ({player.elo})
+            </span>
+          )}
+        </div>
       </div>
       {player.accuracy != null && (
-        <span className="text-xs text-[var(--muted)] tabular-nums shrink-0">
-          <strong className="text-[var(--text)] font-semibold">{player.accuracy.toFixed(1)}%</strong>
-          {player.est_rating ? ` · ${player.est_rating}` : ''}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {player.est_rating ? (
+            <span className="hidden sm:inline text-xs text-[var(--muted)] tabular-nums">
+              Est. {player.est_rating}
+            </span>
+          ) : null}
+          <span className="px-2 py-0.5 rounded-[6px] bg-[var(--surface-2)] border border-[var(--border)] text-xs font-semibold tabular-nums text-[var(--text)]">
+            {player.accuracy.toFixed(1)}%
+          </span>
+        </div>
       )}
     </div>
   )
@@ -55,6 +70,7 @@ export function Board({
   showBestArrow,
   hintArrowUci,
   onPlayMove,
+  evalBar,
 }: Props) {
   const [selectedSq, setSelectedSq] = useState<string | null>(null)
   const [promo, setPromo] = useState<{ from: string; to: string; color: 'w' | 'b' } | null>(null)
@@ -187,56 +203,69 @@ export function Board({
   const botSide = orientation === 'white' ? 'white' : 'black'
 
   return (
-    <div className="w-full max-w-[520px]">
-      <PlayerStrip side={topSide} player={topSide === 'white' ? white : black} />
-
-      <div className="relative aspect-square w-full rounded-[8px] overflow-hidden border border-[var(--border)]">
-        <Chessboard
-          options={{
-            position: node.fen,
-            boardOrientation: orientation,
-            allowDragging: true,
-            onPieceDrop: handleDrop,
-            onSquareClick: handleSquareClick,
-            arrows,
-            squareStyles,
-            squareRenderer,
-            animationDurationInMs: 120,
-            darkSquareStyle: { backgroundColor: '#769656' },
-            lightSquareStyle: { backgroundColor: '#eeeed2' },
-          }}
-        />
-
-        {promo && (
-          <div className="absolute inset-0 bg-black/45 z-30 flex items-center justify-center">
-            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2 flex items-center gap-2">
-              {(['q', 'r', 'b', 'n'] as const).map((piece) => (
-                <button
-                  key={piece}
-                  type="button"
-                  onClick={() => {
-                    const { from, to } = promo
-                    setPromo(null)
-                    onPlayMove(from, to, piece)
-                  }}
-                  className="w-10 h-10 rounded-[6px] bg-[var(--surface-2)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] font-semibold uppercase text-sm"
-                >
-                  {piece}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setPromo(null)}
-                className="px-2 py-1 text-xs text-[var(--muted)] hover:text-[var(--text)]"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
+    <div className="w-full flex flex-col gap-2">
+      <div className="flex gap-2.5 items-stretch">
+        {evalBar && <div className="w-7 shrink-0" aria-hidden="true" />}
+        <div className="flex-1 min-w-0">
+          <PlayerStrip side={topSide} player={topSide === 'white' ? white : black} />
+        </div>
       </div>
 
-      <PlayerStrip side={botSide} player={botSide === 'white' ? white : black} />
+      <div className="flex gap-2.5 items-stretch">
+        {evalBar}
+        <div className="relative flex-1 aspect-square rounded-[8px] overflow-hidden border border-[var(--border)] shadow-[0_10px_28px_rgba(0,0,0,0.42)]">
+          <Chessboard
+            options={{
+              position: node.fen,
+              boardOrientation: orientation,
+              allowDragging: true,
+              onPieceDrop: handleDrop,
+              onSquareClick: handleSquareClick,
+              arrows,
+              squareStyles,
+              squareRenderer,
+              animationDurationInMs: 120,
+              darkSquareStyle: { backgroundColor: '#769656' },
+              lightSquareStyle: { backgroundColor: '#eeeed2' },
+            }}
+          />
+
+          {promo && (
+            <div className="absolute inset-0 bg-black/45 z-30 flex items-center justify-center">
+              <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2 flex items-center gap-2">
+                {(['q', 'r', 'b', 'n'] as const).map((piece) => (
+                  <button
+                    key={piece}
+                    type="button"
+                    onClick={() => {
+                      const { from, to } = promo
+                      setPromo(null)
+                      onPlayMove(from, to, piece)
+                    }}
+                    className="w-10 h-10 rounded-[6px] bg-[var(--surface-2)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] font-semibold uppercase text-sm"
+                  >
+                    {piece}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setPromo(null)}
+                  className="px-2 py-1 text-xs text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex gap-2.5 items-stretch">
+        {evalBar && <div className="w-7 shrink-0" aria-hidden="true" />}
+        <div className="flex-1 min-w-0">
+          <PlayerStrip side={botSide} player={botSide === 'white' ? white : black} />
+        </div>
+      </div>
     </div>
   )
 }

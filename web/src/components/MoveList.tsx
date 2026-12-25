@@ -86,13 +86,13 @@ export function MoveList({
   }, [nodes, rootId])
 
   return (
-    <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-      <div className="px-3 py-2 border-b border-[var(--border)] text-xs font-medium text-[var(--muted)] flex justify-between">
+    <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden flex flex-col flex-1 min-h-[180px]">
+      <div className="px-3 py-2 border-b border-[var(--border)] text-xs font-medium text-[var(--muted)] flex justify-between shrink-0">
         <span>Moves</span>
         <span className="tabular-nums">{mainNodes.length} plies</span>
       </div>
 
-      <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border)]/40 text-sm">
+      <div className="flex-1 min-h-0 max-h-72 min-[960px]:max-h-none overflow-y-auto divide-y divide-[var(--border)]/40 text-sm">
         {rootVars.map((v) => (
           <VariationRow
             key={v.rootChildId}

@@ -59,6 +59,7 @@ export interface ReviewResult {
   moves: MoveReview[]
   partial?: boolean
   totalMoves?: number
+  pgn?: string
 }
 
 export interface HealthStatus {

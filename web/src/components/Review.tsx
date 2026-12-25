@@ -29,6 +29,7 @@ interface Props {
   streamProgress?: { done: number; total: number } | null
   lastStreamedMove?: { ply: number; move: MoveReview } | null
   onResumeReview?: () => void
+  onStopReview?: () => void
   onBack: () => void
   theme: 'dark' | 'light'
   onToggleTheme: () => void
@@ -50,6 +51,7 @@ export function Review({
   streamProgress,
   lastStreamedMove,
   onResumeReview,
+  onStopReview,
   onBack,
   theme,
   onToggleTheme,
@@ -308,9 +310,9 @@ export function Review({
   )
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
+    <div className="min-h-screen min-[960px]:h-screen flex flex-col min-[960px]:overflow-hidden">
+      <header className="border-b border-[var(--border)] bg-[var(--surface)] shrink-0">
+        <div className="w-full px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -375,26 +377,22 @@ export function Review({
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5">
-        <div className="grid grid-cols-1 min-[900px]:grid-cols-[minmax(0,556px)_1fr] gap-6 items-start">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-4 min-[960px]:min-h-0">
+        <div className="grid grid-cols-1 min-[960px]:grid-cols-[auto_minmax(360px,1fr)] gap-5 lg:gap-7 items-stretch min-[960px]:h-full">
           {/* Left column: Eval bar + Board + Controls */}
-          <div className="space-y-3">
-            <div className="flex gap-2.5 items-stretch">
-              <div className="py-8 flex">
-                <EvalBar evalScore={currentEval} orientation={orientation} />
-              </div>
-              <Board
-                node={curNode}
-                orientation={orientation}
-                white={data.white}
-                black={data.black}
-                showBestArrow={!retry}
-                hintArrowUci={retry?.showHint ? retry.bestUci : null}
-                onPlayMove={handlePlayMove}
-              />
-            </div>
+          <div className="flex flex-col justify-between gap-3 w-full min-[960px]:w-[min(56vw,calc(100vh-195px),760px)] mx-auto min-[960px]:mx-0">
+            <Board
+              node={curNode}
+              orientation={orientation}
+              white={data.white}
+              black={data.black}
+              showBestArrow={!retry}
+              hintArrowUci={retry?.showHint ? retry.bestUci : null}
+              onPlayMove={handlePlayMove}
+              evalBar={<EvalBar evalScore={currentEval} orientation={orientation} />}
+            />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 max-w-[556px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -476,18 +474,29 @@ export function Review({
           </div>
 
           {/* Right panel: Progress (if streaming), CoachLine, EngineLines, MoveList, EvalGraph, Counts */}
-          <div className="space-y-3 min-w-0">
+          <div className="flex flex-col gap-3 min-w-0 min-[960px]:h-full min-[960px]:min-h-0 min-[960px]:overflow-y-auto pr-0.5">
             {streamProgress ? (
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span className="font-medium">
                     Analysing {streamProgress.done}/{streamProgress.total}
                   </span>
-                  <span className="text-[var(--muted)] tabular-nums">
-                    {streamProgress.total > 0
-                      ? `${Math.round((streamProgress.done / streamProgress.total) * 100)}%`
-                      : '0%'}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[var(--muted)] tabular-nums">
+                      {streamProgress.total > 0
+                        ? `${Math.round((streamProgress.done / streamProgress.total) * 100)}%`
+                        : '0%'}
+                    </span>
+                    {onStopReview && (
+                      <button
+                        type="button"
+                        onClick={onStopReview}
+                        className="px-2 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[#ee6b55] hover:text-[#ee6b55] transition-colors"
+                      >
+                        Stop
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="w-full h-1 rounded-full bg-[var(--surface-2)] overflow-hidden">
                   <div

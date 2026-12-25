@@ -323,9 +323,11 @@ def grade(b, m, lines_b, lines_nb, elo=1500, prev=None, prev_cls=None,
 
 
 def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
-           engine=SF, cb=None, move_cb=None, cancel_event=None):
+           engine=SF, cb=None, move_cb=None, cancel_event=None,
+           existing_moves=None, existing_graph=None, start_eval=None):
     """Review a PGN string. cb(done, total) is called for progress.
     move_cb(event) streams start_eval and each graded move as it completes.
+    If existing_moves is provided, resumes analysis from that ply onward.
     Returns a dict ready to send as JSON."""
     g = chess.pgn.read_game(io.StringIO(pgn))
     if g is None:
@@ -350,6 +352,35 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
     out = []
     wps = []    # win% from White's view, per position
     accs = []   # accuracy per move
+    resume_k = 0
+
+    if existing_moves and 0 < len(existing_moves) < len(moves):
+        if all(
+            j < len(moves) and existing_moves[j].get("uci") == moves[j].uci()
+            for j in range(len(existing_moves))
+        ):
+            resume_k = len(existing_moves)
+            out = list(existing_moves)
+            accs = [float(m.get("acc", 100.0)) for m in out]
+            for j in range(resume_k):
+                o = bk.get(boards[j + 1]) if in_book else None
+                if in_book and o:
+                    opening = {"eco": o[0], "name": o[1]}
+                else:
+                    in_book = False
+            if existing_graph and len(existing_graph) >= resume_k + 1:
+                wps = [float(x) for x in existing_graph[:resume_k + 1]]
+            else:
+                def _ev_wp(ev):
+                    if not ev:
+                        return 50.0
+                    if "mate" in ev:
+                        mval = ev["mate"]
+                        if mval == 0:
+                            return 100.0 if ev.get("win") == "white" else 0.0
+                        return 100.0 if mval > 0 else 0.0
+                    return wp(ev.get("cp", 0))
+                wps = [_ev_wp(start_eval)] + [_ev_wp(m.get("eval")) for m in out]
 
     lim = chess.engine.Limit(time=movetime) if movetime else chess.engine.Limit(depth=depth)
     eng = chess.engine.SimpleEngine.popen_uci(engine)
@@ -357,33 +388,52 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
         eng.configure({"Threads": threads or max(1, (os.cpu_count() or 2) // 2),
                        "Hash": hash_mb})
         name = eng.id.get("name", "Stockfish")
-        an = []
-        for i, b in enumerate(boards):
+        an_prev = None
+        start_eval_out = start_eval
+
+        for i in range(resume_k, len(boards)):
+            b = boards[i]
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Review cancelled")
             line = scan(eng, b, lim, cancel_event=cancel_event)
-            an.append(line)
             c = line[0][0] if b.turn == chess.WHITE else -line[0][0]
-            wps.append(wp(c))
-            if cb:
-                cb(i + 1, len(boards))
+            pos_wp = wp(c)
 
             if i == 0:
+                wps.append(pos_wp)
+                start_eval_out = white_eval(boards[0], line[0])
+                if cb:
+                    cb(1, len(boards))
                 if move_cb:
                     move_cb({
                         "type": "start",
                         "engine": name,
-                        "start_eval": white_eval(boards[0], an[0][0]),
-                        "graph_point": round(wps[0], 1),
+                        "start_eval": start_eval_out,
+                        "graph_point": round(pos_wp, 1),
                         "done": 1,
                         "total": len(boards),
                     })
+            elif i == resume_k:
+                # Re-sync boundary position for grading move resume_k + 1
+                if len(wps) <= resume_k:
+                    wps.append(pos_wp)
+                if cb:
+                    cb(i + 1, len(boards))
+                if move_cb:
+                    move_cb({
+                        "type": "progress",
+                        "done": i + 1,
+                        "total": len(boards),
+                    })
             else:
+                wps.append(pos_wp)
+                if cb:
+                    cb(i + 1, len(boards))
                 idx = i - 1
                 prev = moves[idx - 1] if idx > 0 else None
                 prev_cls = out[-1]["cls"] if out else None
                 mv = grade(
-                    boards[idx], moves[idx], an[idx], an[idx + 1],
+                    boards[idx], moves[idx], an_prev, line,
                     elo=elo[boards[idx].turn] or 1500,
                     prev=prev,
                     prev_cls=prev_cls,
@@ -403,10 +453,12 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
                         "index": idx,
                         "move": mv,
                         "opening": opening,
-                        "graph_point": round(wps[i], 1),
+                        "graph_point": round(pos_wp, 1),
                         "done": i + 1,
                         "total": len(boards),
                     })
+
+            an_prev = line
     finally:
         eng.quit()
 
@@ -427,7 +479,7 @@ def review(pgn, depth=18, movetime=None, threads=None, hash_mb=256,
         "headers": dict(h),
         "result": h.get("Result", "*"),
         "opening": opening,
-        "start_eval": white_eval(boards[0], an[0][0]),
+        "start_eval": start_eval_out or {"cp": 0},
         "white": side(chess.WHITE, "white"),
         "black": side(chess.BLACK, "black"),
         "graph": [round(x, 1) for x in wps],  # win% for White, per position

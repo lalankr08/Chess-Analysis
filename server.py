@@ -5,7 +5,9 @@ Docs: http://127.0.0.1:8000/docs
 """
 import asyncio
 import hashlib
+import os
 import shutil
+import signal
 import threading
 
 import chess
@@ -35,6 +37,9 @@ class Req(BaseModel):
     pgn: str
     depth: int = 18
     movetime: float | None = None  # seconds per position; overrides depth
+    existing_moves: list[dict] | None = None
+    existing_graph: list[float] | None = None
+    start_eval: dict | None = None
 
 
 def key(r):
@@ -55,6 +60,25 @@ def shutdown():
 @app.get("/health")
 def health():
     return {"ok": True, "engine": SF, "found": shutil.which(SF) is not None}
+
+
+@app.post("/backend/restart")
+async def restart_backend():
+    """Restart the Stockfish engine manager and clear in-memory caches."""
+    engine_mgr.stop()
+    cache.clear()
+    move_cache.clear()
+    engine_mgr.start()
+    return {"ok": True, "engine": SF, "found": shutil.which(SF) is not None}
+
+
+@app.post("/backend/stop")
+async def stop_backend():
+    """Stop the Stockfish engine and shut down the backend server."""
+    engine_mgr.stop()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.15, os.kill, os.getpid(), signal.SIGTERM)
+    return {"ok": True, "status": "stopping"}
 
 
 @app.post("/review")
@@ -104,6 +128,9 @@ async def ws_review(ws: WebSocket):
                 asyncio.to_thread(
                     review, r.pgn, r.depth, r.movetime,
                     move_cb=move_cb, cancel_event=cancel_ev,
+                    existing_moves=r.existing_moves,
+                    existing_graph=r.existing_graph,
+                    start_eval=r.start_eval,
                 )
             )
             while not job.done() or not q.empty():

@@ -76,12 +76,34 @@ export function Home({
   const [localErr, setLocalErr] = useState<string | null>(null)
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [healthErr, setHealthErr] = useState<string | null>(null)
+  const [backendBusy, setBackendBusy] = useState<'restart' | 'stop' | null>(null)
 
   const [username, setUsername] = useState(() => getUsernamePref())
   const [activeUser, setActiveUser] = useState(() => getUsernamePref())
   const [games, setGames] = useState<ChesscomGame[]>([])
   const [loadingGames, setLoadingGames] = useState(false)
   const [gamesErr, setGamesErr] = useState<string | null>(null)
+
+  const checkHealth = useCallback(async () => {
+    try {
+      const r = await fetch(`${API_BASE}/health`)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const data = (await r.json()) as HealthStatus
+      setHealth(data)
+      if (!data.found) {
+        setHealthErr(
+          `Stockfish executable not found (${data.engine}). Set STOCKFISH_PATH and restart the backend.`
+        )
+      } else {
+        setHealthErr(null)
+      }
+    } catch {
+      setHealth(null)
+      setHealthErr(
+        `Cannot reach backend at ${API_BASE}. Start it with: uv run uvicorn server:app --reload`
+      )
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -97,10 +119,13 @@ export function Home({
           setHealthErr(
             `Stockfish executable not found (${data.engine}). Set STOCKFISH_PATH and restart the backend.`
           )
+        } else {
+          setHealthErr(null)
         }
       })
       .catch(() => {
         if (!active) return
+        setHealth(null)
         setHealthErr(
           `Cannot reach backend at ${API_BASE}. Start it with: uv run uvicorn server:app --reload`
         )
@@ -109,6 +134,41 @@ export function Home({
       active = false
     }
   }, [])
+
+  async function handleRestartBackend() {
+    setBackendBusy('restart')
+    setLocalErr(null)
+    try {
+      const r = await fetch(`${API_BASE}/backend/restart`, { method: 'POST' })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const data = (await r.json()) as HealthStatus
+      setHealth(data)
+      setHealthErr(
+        data.found
+          ? null
+          : `Stockfish executable not found (${data.engine}). Set STOCKFISH_PATH and restart the backend.`
+      )
+    } catch {
+      setHealth(null)
+      setHealthErr(`Cannot reach backend at ${API_BASE}.`)
+    } finally {
+      setBackendBusy(null)
+    }
+  }
+
+  async function handleStopBackend() {
+    setBackendBusy('stop')
+    setLocalErr(null)
+    try {
+      await fetch(`${API_BASE}/backend/stop`, { method: 'POST' })
+    } catch {
+      // ignore if connection closes immediately
+    } finally {
+      setHealth(null)
+      setHealthErr(`Backend stopped (${API_BASE}).`)
+      setBackendBusy(null)
+    }
+  }
 
   const fetchGamesFor = useCallback(async (user: string) => {
     const trimmed = user.trim()
@@ -183,12 +243,44 @@ export function Home({
   return (
     <div className="min-h-screen flex flex-col">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="max-w-5xl mx-auto px-6 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="w-full px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <span className="font-semibold tracking-tight text-[var(--text)]">Chess Review</span>
-            {health?.found && (
-              <span className="text-xs text-[var(--muted)]">Stockfish ready</span>
+            {health?.found ? (
+              <span className="text-xs text-[var(--accent)]">Stockfish ready</span>
+            ) : (
+              <span className="text-xs text-[#ee6b55]">Backend offline</span>
             )}
+            <div className="flex items-center gap-1.5 ml-1">
+              {health ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRestartBackend}
+                    disabled={backendBusy !== null}
+                    className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
+                  >
+                    {backendBusy === 'restart' ? 'Restarting...' : 'Restart Backend'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStopBackend}
+                    disabled={backendBusy !== null}
+                    className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[#ee6b55] hover:text-[#ee6b55]"
+                  >
+                    {backendBusy === 'stop' ? 'Stopping...' : 'Stop Backend'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={checkHealth}
+                  className="px-2.5 py-1 text-xs font-medium rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--muted)]"
+                >
+                  Check Backend
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -209,7 +301,7 @@ export function Home({
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 space-y-6">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex flex-col">
         {healthErr && (
           <div className="rounded-[8px] border border-[#ca3431]/50 bg-[#ca3431]/10 px-4 py-3 text-sm text-[var(--text)]">
             <span className="font-medium text-[#ee6b55]">Engine unavailable: </span>
@@ -233,9 +325,9 @@ export function Home({
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.25fr] gap-6 flex-1">
           {/* PGN Input */}
-          <section className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4">
+          <section className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 flex flex-col">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold">Paste PGN</h2>
               <div className="flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
@@ -256,13 +348,13 @@ export function Home({
               </div>
             </div>
 
-            <form onSubmit={handleReviewPgn} className="space-y-4">
+            <form onSubmit={handleReviewPgn} className="space-y-4 flex-1 flex flex-col">
               <textarea
                 value={pgn}
                 onChange={(e) => onPgnChange(e.target.value)}
-                rows={11}
+                rows={14}
                 placeholder={'[Event "Paris"]\n[White "Morphy"]\n...\n1. e4 e5 2. Nf3 d6 ...'}
-                className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-3 text-xs font-mono text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)] resize-y"
+                className="w-full flex-1 min-h-[260px] rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-3 text-xs font-mono text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)] resize-y"
               />
               <button
                 type="submit"
@@ -310,7 +402,7 @@ export function Home({
 
             {gamesErr && <p className="text-sm text-[#ee6b55]">{gamesErr}</p>}
 
-            <div className="flex-1 overflow-y-auto max-h-[310px] divide-y divide-[var(--border)] border border-[var(--border)] rounded-[6px] bg-[var(--bg)]">
+            <div className="flex-1 overflow-y-auto min-h-[300px] max-h-[calc(100vh-270px)] divide-y divide-[var(--border)] border border-[var(--border)] rounded-[6px] bg-[var(--bg)]">
               {games.length === 0 ? (
                 <div className="p-6 text-center text-sm text-[var(--muted)]">
                   {loadingGames ? 'Loading recent games...' : 'Enter a username to load recent games.'}
